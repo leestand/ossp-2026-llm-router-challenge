@@ -13,6 +13,7 @@ src/ossp_router/**
 !src/ossp_router/operator_helper.py
 !src/ossp_router/orchestrator.py
 !src/ossp_router/protocol.py
+!src/ossp_router/routing_tables.py
 !src/ossp_router/runtime.py
 !src/ossp_router/scoring.py
 !src/ossp_router/resources/
