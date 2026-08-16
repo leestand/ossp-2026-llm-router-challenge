@@ -46,6 +46,110 @@ _REASONING_WORDS = re.compile(
 )
 
 
+# --- Prompt family classifier -------------------------------------------
+# Rule-based, content-only. Ported from an offline study that measured 95.4%
+# main-type accuracy against hand-checked labels; the patterns are kept
+# verbatim so the measured accuracy still applies.
+
+CODE_TRACE = "code-trace"
+KOREAN_READING = "korean-reading"
+LONG_CONTEXT = "long-context"
+COMMONSENSE_MC = "commonsense-mc"
+LOGIC_PUZZLE = "logic-puzzle"
+SYMBOLIC_MATH = "symbolic-math"
+COMPETITION_MATH = "competition-math"
+WORD_PROBLEM = "word-problem"
+
+MAIN_TYPES = (
+    CODE_TRACE,
+    KOREAN_READING,
+    LONG_CONTEXT,
+    COMMONSENSE_MC,
+    LOGIC_PUZZLE,
+    SYMBOLIC_MATH,
+    COMPETITION_MATH,
+    WORD_PROBLEM,
+)
+
+_REL_VERBS = r"(?:likes|sees|eats|chases|visits|needs)"
+_ATTR_ADJ = (
+    r"(?:big|cold|round|red|blue|green|kind|nice|quiet|smart|rough|white|"
+    r"furry|young)"
+)
+
+# Position-tracking questions that close a long synthetic passage.
+_BABILONG_QUESTION = re.compile(
+    r"Is \w+ in the \w+\?|Where is (?:the )?\w+\?|What is \w+ carrying\?|"
+    r"How many objects is \w+ carrying\?|"
+    r"Where was (?:the )?\w+ before (?:the )?\w+\?|"
+    r"Who gave the \w+(?: to \w+)?\?|What did \w+ give to \w+\?|"
+    r"What is (?:north|south|east|west) of the \w+\?|Who received the \w+\?|"
+    r"Who did \w+ give the \w+ to\?|Where is \w+ now\?"
+)
+
+_LOGIC_PUZZLE_BODY = re.compile(
+    rf"\b(?:is|are) (?:not )?{_ATTR_ADJ}\b|\b{_REL_VERBS}\b"
+)
+
+# Anchored alternatives below rely on ^ and $ meaning start/end of the whole
+# prompt, so this pattern must stay non-MULTILINE.
+_SYMBOLIC_MATH_MARKERS = re.compile(
+    r"\*\*|\bwrt\b|\bSimplify\b|^Calculate\b|^Round\b|^Sort\b|\bin base\b|"
+    r"derivative|^Which is|^Let [a-z]\(|^Solve\b|\bprob of\b|"
+    r"\bprob of picking\b|common (?:factor|multiple|denominator)|"
+    r"^Suppose -?\d*[a-z]|^Let [a-z] (?:be|=)|^Put |^Is -?\d|^Does \d|"
+    r"^List the|^Convert|^Work out|^Add |^Multiply |^Divide |^Subtract |"
+    r"^Total of|^Sum of|^Product of|^Evaluate|^Express|^Rearrange|^Collect|"
+    r"^Factoriz|^What comes next|^Expand\b|rounded to|^In base|"
+    r"(?:picked|chosen) without replacement|nearest to|"
+    r"^-?\d+(?:\.\d+)?\s*[-+*/]|^\(+-?\d|"
+    r"^What is (?:the )?(?:-?\d|prob|value of)|"
+    r"\b(?:units|tens|hundreds|thousands|millions|ten thousands|"
+    r"hundred thousands|ten millions|hundred millions|billions) digit\b|"
+    r"\bproduct of -?\d|\bdifference between -?\d|\bprime factors\b|"
+    r"k'th term|-?\d+(?:\.\d+)? times -?\d|\bsmallest value\b|"
+    r"\bbiggest value\b|\blargest value\b|divided by -?\d+\s*$|"
+    r"^\S+ divided by \S+$"
+)
+
+# Competition-math (AIME) markers. The base rules above route every known
+# competition item to WORD_PROBLEM, so this only refines that one family.
+# Measured on the training split: 24/24 detected, 0 false positives among the
+# 271 non-competition word problems.
+_COMPETITION_MARKERS = re.compile(
+    r"\\[a-zA-Z]{2,}"
+    r"|(?:^|(?<=[.$] ))Find (?:the|all|a |an )"
+    r"|relatively prime"
+    r"|\[asy\]"
+    r"|Let \$[A-Za-z]\$ be"
+    r"|Let [A-Z]{3,}\b",
+    re.MULTILINE,
+)
+
+
+def classify_main_type(text: str) -> str:
+    """Return the prompt family using content-only rules."""
+
+    body = text.strip()
+    tail = body[-300:]
+    if "def f(" in body and "assert" in body:
+        return CODE_TRACE
+    hangul = sum("가" <= character <= "힣" for character in body)
+    if hangul / max(1, len(body)) > 0.15:
+        return KOREAN_READING
+    if len(body) > 3_000 and _BABILONG_QUESTION.search(tail):
+        return LONG_CONTEXT
+    if body.startswith("Question:") and "\nA." in body and "\nB." in body:
+        return COMMONSENSE_MC
+    if re.search(r"\nQuestion: ", body) and _LOGIC_PUZZLE_BODY.search(body):
+        return LOGIC_PUZZLE
+    if _SYMBOLIC_MATH_MARKERS.search(body):
+        return SYMBOLIC_MATH
+    if _COMPETITION_MARKERS.search(body):
+        return COMPETITION_MATH
+    return WORD_PROBLEM
+
+
 @dataclass(frozen=True)
 class PromptFeatures:
     """Small set of directly computed, content-only features."""
@@ -60,6 +164,7 @@ class PromptFeatures:
     numeric_density: float
     long_context: bool
     reasoning_marker_count: int
+    main_type: str
 
 
 def episode_text(episode: Episode) -> str:
@@ -91,6 +196,7 @@ def extract_features(episode: Episode) -> PromptFeatures:
         numeric_density=numbers / max(1, nonspace),
         long_context=characters >= 8_000,
         reasoning_marker_count=len(_REASONING_WORDS.findall(text)),
+        main_type=classify_main_type(text),
     )
 
 
@@ -119,23 +225,71 @@ def complexity_score(features: PromptFeatures) -> int:
     return score
 
 
+_LIGHT_MODEL = "ax31-light"
+_MID_MODEL = "ax31"
+_THINK_MODEL = "axk1-think"
+
+# Per-tier routing table, derived on the public training split only.
+#
+# Upgrades are ranked by (quality gain) / (cost increase) and packed until the
+# tier reaches 85% of its budget -- not 100%. The margin is deliberate: the
+# same table costs 1.213x the all-light baseline on train but 1.318x on dev,
+# because per-family output lengths drift between splits. A table tuned to
+# fill the budget on one split overruns it on another, and an overrun scores
+# the whole tier zero.
+#
+# Two families are never upgraded below premium. Long-context tracking scores
+# 0.49/0.52/0.55 across the three models while costing the most per item, and
+# competition math needs the think model to move at all (0.09 -> 0.82) at
+# roughly 1.17 credits per item, which alone would exceed the fast budget.
+# Attribute logic puzzles never use the think model: it scores below ax31.
+TIER_MODEL_BY_TYPE = {
+    "fast": {
+        # Only Korean reading fits. It is the best value per credit available
+        # within the remaining headroom, and its upgrade cost is the most
+        # stable across splits.
+        KOREAN_READING: _MID_MODEL,
+        COMMONSENSE_MC: _LIGHT_MODEL,
+        SYMBOLIC_MATH: _LIGHT_MODEL,
+        CODE_TRACE: _LIGHT_MODEL,
+        LOGIC_PUZZLE: _LIGHT_MODEL,
+        WORD_PROBLEM: _LIGHT_MODEL,
+        LONG_CONTEXT: _LIGHT_MODEL,
+        COMPETITION_MATH: _LIGHT_MODEL,
+    },
+    "balanced": {
+        KOREAN_READING: _MID_MODEL,
+        COMMONSENSE_MC: _MID_MODEL,
+        SYMBOLIC_MATH: _MID_MODEL,
+        CODE_TRACE: _MID_MODEL,
+        LOGIC_PUZZLE: _MID_MODEL,
+        WORD_PROBLEM: _MID_MODEL,
+        LONG_CONTEXT: _LIGHT_MODEL,
+        COMPETITION_MATH: _LIGHT_MODEL,
+    },
+    "premium": {
+        KOREAN_READING: _MID_MODEL,
+        # The only think upgrade that fits whole: short prompts keep its cost
+        # near 0.035 per item, where code and symbolic math need 0.11 or more.
+        COMMONSENSE_MC: _THINK_MODEL,
+        SYMBOLIC_MATH: _MID_MODEL,
+        CODE_TRACE: _MID_MODEL,
+        LOGIC_PUZZLE: _MID_MODEL,
+        WORD_PROBLEM: _MID_MODEL,
+        LONG_CONTEXT: _MID_MODEL,
+        COMPETITION_MATH: _LIGHT_MODEL,
+    },
+}
+
+
 def select_model(features: PromptFeatures, tier: str) -> str:
-    """Choose a model using fixed, intentionally conservative thresholds."""
+    """Choose a model from the prompt family alone."""
 
     if tier not in TIERS:
         raise ProtocolError(f"알 수 없는 tier: {tier}")
-    score = complexity_score(features)
-    if tier == "fast":
-        return (
-            "ax31" if score >= 3 and not features.long_context else "ax31-light"
-        )
-    if tier == "balanced":
-        return (
-            "ax31" if score >= 2 and not features.long_context else "ax31-light"
-        )
-    # Without a learned output-length estimate, this deliberately weak baseline
-    # avoids the much less predictable think-model cost.
-    return "ax31"
+    # An unrecognised family falls back to the light model so that an
+    # unexpected prompt shape can never push a tier over its budget.
+    return TIER_MODEL_BY_TYPE[tier].get(features.main_type, _LIGHT_MODEL)
 
 
 def make_submission(

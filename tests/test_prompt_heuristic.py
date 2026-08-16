@@ -12,6 +12,8 @@ import tempfile
 import unittest
 
 from ossp_router.heuristic import (
+    MAIN_TYPES,
+    TIER_MODEL_BY_TYPE,
     episode_text,
     extract_features,
     make_submission,
@@ -120,25 +122,39 @@ class PromptHeuristicTest(unittest.TestCase):
                 )
 
     def test_tiers_use_conservative_monotonic_model_choices(self) -> None:
-        batch = _batch()
-        self.assertEqual(
-            {
-                "fast": ["ax31-light", "ax31", "ax31"],
-                "balanced": ["ax31-light", "ax31", "ax31"],
-                "premium": ["ax31", "ax31", "ax31"],
-            },
-            {
-                tier: [
-                    decision.model_id
-                    for decision in make_submission(
-                        batch,
-                        self.policy,
-                        tier,
-                    ).decisions
+        # A richer tier may never pick a cheaper model than a leaner one for
+        # the same prompt, for any prompt family the router recognises.
+        rank = {"ax31-light": 0, "ax31": 1, "axk1-think": 2}
+        for main_type in MAIN_TYPES:
+            with self.subTest(main_type=main_type):
+                ranks = [
+                    rank[TIER_MODEL_BY_TYPE[tier][main_type]]
+                    for tier in ("fast", "balanced", "premium")
                 ]
-                for tier in ("fast", "balanced", "premium")
-            },
-        )
+                self.assertEqual(sorted(ranks), ranks)
+        # Every family must be routable in every tier.
+        for tier in ("fast", "balanced", "premium"):
+            with self.subTest(tier=tier):
+                self.assertEqual(set(MAIN_TYPES), set(TIER_MODEL_BY_TYPE[tier]))
+
+    def test_tier_choices_follow_the_prompt_family(self) -> None:
+        batch = _batch()
+        families = [
+            extract_features(episode).main_type for episode in batch.episodes
+        ]
+        for tier in ("fast", "balanced", "premium"):
+            with self.subTest(tier=tier):
+                self.assertEqual(
+                    [TIER_MODEL_BY_TYPE[tier][family] for family in families],
+                    [
+                        decision.model_id
+                        for decision in make_submission(
+                            batch,
+                            self.policy,
+                            tier,
+                        ).decisions
+                    ],
+                )
 
     def test_same_input_and_tier_are_byte_deterministic(self) -> None:
         environment = dict(os.environ)
