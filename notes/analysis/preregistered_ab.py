@@ -221,15 +221,15 @@ def check_one(rows, policy, variant):
     return worst, quality
 
 
-def check_two(rows, policy, variant, group_max_r):
-    """검증 2: fast 선택 그룹에 각자의 max(r)을 동시 적용한 상한."""
+def check_two(rows, policy, variant, group_max_r, tier="fast"):
+    """검증 2: 해당 등급이 고른 모든 그룹에 각자의 max(r)을 동시 적용한 상한."""
 
     install_shipped(variant)
-    result = run_batch(rows, policy, "fast")
+    result = run_batch(rows, policy, tier)
     with localcontext() as context:
         context.prec = 80
         light = sum((r[LIGHT][1] for r in rows), Decimal(0))
-        limit = light * policy.tiers["fast"].budget_multiplier
+        limit = light * policy.tiers[tier].budget_multiplier
         total = light
         detail = []
         for key, model_id in result["chosen"]:
