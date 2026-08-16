@@ -11,14 +11,26 @@ import sys
 import tempfile
 import unittest
 
+from decimal import Decimal
+
 from ossp_router.heuristic import (
     MAIN_TYPES,
     TIER_MODEL_BY_TYPE,
+    _GROUP_COST_MULTIPLIER,
+    _GROUP_WEIGHT,
+    _MULT_SCALE,
     episode_text,
     extract_features,
+    group_key,
     make_submission,
+    plan_models,
 )
-from ossp_router.protocol import ProtocolError, load_bundled_policy, parse_input
+from ossp_router.protocol import (
+    ProtocolError,
+    load_bundled_policy,
+    load_input,
+    parse_input,
+)
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -137,23 +149,41 @@ class PromptHeuristicTest(unittest.TestCase):
             with self.subTest(tier=tier):
                 self.assertEqual(set(MAIN_TYPES), set(TIER_MODEL_BY_TYPE[tier]))
 
-    def test_tier_choices_follow_the_prompt_family(self) -> None:
-        batch = _batch()
-        families = [
-            extract_features(episode).main_type for episode in batch.episodes
-        ]
+    def test_every_prompt_in_a_group_gets_the_same_model(self) -> None:
+        # Whole-group upgrades are what make the plan independent of input
+        # order: no prompt is ever the one that happens to exhaust the budget.
+        batch = load_input(ROOT / "data/toy/inputs.json")
+        groups = [group_key(extract_features(e)) for e in batch.episodes]
         for tier in ("fast", "balanced", "premium"):
             with self.subTest(tier=tier):
-                self.assertEqual(
-                    [TIER_MODEL_BY_TYPE[tier][family] for family in families],
-                    [
-                        decision.model_id
-                        for decision in make_submission(
-                            batch,
-                            self.policy,
-                            tier,
-                        ).decisions
-                    ],
+                by_group: dict = {}
+                for group, decision in zip(
+                    groups, make_submission(batch, self.policy, tier).decisions
+                ):
+                    by_group.setdefault(group, set()).add(decision.model_id)
+                for group, models in by_group.items():
+                    self.assertEqual(1, len(models), f"{group}: {models}")
+
+    def test_plan_stays_within_the_tier_budget_target(self) -> None:
+        batch = load_input(ROOT / "data/toy/inputs.json")
+        features = [extract_features(episode) for episode in batch.episodes]
+        for tier in ("fast", "balanced", "premium"):
+            with self.subTest(tier=tier):
+                models = plan_models(features, self.policy, tier)
+                estimated = Decimal(0)
+                baseline = Decimal(0)
+                for feature, model_id in zip(features, models):
+                    group = group_key(feature)
+                    if group not in _GROUP_WEIGHT:
+                        continue
+                    weight = Decimal(_GROUP_WEIGHT[group])
+                    baseline += weight
+                    estimated += weight * Decimal(
+                        _GROUP_COST_MULTIPLIER[group].get(model_id, _MULT_SCALE)
+                    ) / Decimal(_MULT_SCALE)
+                self.assertLessEqual(
+                    estimated,
+                    baseline * self.policy.tiers[tier].budget_multiplier,
                 )
 
     def test_same_input_and_tier_are_byte_deterministic(self) -> None:

@@ -9,9 +9,11 @@ import argparse
 import os
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from .protocol import (
     TIERS,
@@ -292,6 +294,202 @@ def select_model(features: PromptFeatures, tier: str) -> str:
     return TIER_MODEL_BY_TYPE[tier].get(features.main_type, _LIGHT_MODEL)
 
 
+# --- Batch budget planner ------------------------------------------------
+# A per-family table cannot spend a tier's budget well: a family is either
+# wholly upgraded or wholly left alone, so premium stops at 66% of its cap
+# with nothing left it can afford whole. Splitting each family into three
+# length bands gives 24 groups, small enough to fill the budget much closer.
+#
+# Costs are estimated, never measured: the official evaluation gives the
+# router prompts only. Each group carries a light-cost weight and a cost
+# multiplier per model, both measured on the public training split. The
+# multipliers cannot come from the token rates the way the reference
+# feature-budget baseline derives them -- that yields 6.565x for the think
+# model where the observed ratio is 23x, because the think model emits far
+# more output tokens than the rates alone suggest.
+#
+# All arithmetic below is integer. Floats would be a portability hazard: a
+# last-bit difference could flip one accept/skip decision and change the
+# submission.
+_WEIGHT_SCALE = 10 ** 9  # light credits per item, scaled
+_MULT_SCALE = 10 ** 6  # cost relative to the light model, scaled
+
+_LENGTH_BOUNDS = {
+    'code-trace': (135, 205),
+    'commonsense-mc': (158, 189),
+    'competition-math': (232, 397),
+    'korean-reading': (290, 384),
+    'logic-puzzle': (381, 575),
+    'long-context': (15689, 62539),
+    'symbolic-math': (45, 79),
+    'word-problem': (164, 257),
+}
+
+_GROUP_WEIGHT = {
+    ('code-trace', 0): 818889,
+    ('code-trace', 1): 882667,
+    ('code-trace', 2): 1009468,
+    ('commonsense-mc', 0): 2011179,
+    ('commonsense-mc', 1): 2194036,
+    ('commonsense-mc', 2): 2433491,
+    ('competition-math', 0): 15874500,
+    ('competition-math', 1): 29149000,
+    ('competition-math', 2): 33373000,
+    ('korean-reading', 0): 724607,
+    ('korean-reading', 1): 901126,
+    ('korean-reading', 2): 784711,
+    ('logic-puzzle', 0): 2685298,
+    ('logic-puzzle', 1): 3061170,
+    ('logic-puzzle', 2): 2243298,
+    ('long-context', 0): 7648200,
+    ('long-context', 1): 28032000,
+    ('long-context', 2): 32983040,
+    ('symbolic-math', 0): 2742432,
+    ('symbolic-math', 1): 2824719,
+    ('symbolic-math', 2): 9454046,
+    ('word-problem', 0): 4134857,
+    ('word-problem', 1): 5431733,
+    ('word-problem', 2): 8186111,
+}
+
+# ax31 multipliers are group means. The think multiplier is the group's 75th
+# percentile instead: think output length has a heavy tail, so a mean
+# understates what a group actually costs on unseen data.
+_GROUP_COST_MULTIPLIER = {
+    ('code-trace', 0): {'ax31': 2266717},
+    ('code-trace', 1): {'ax31': 2742918},
+    ('code-trace', 2): {'ax31': 2592828},
+    ('commonsense-mc', 0): {'ax31': 1821477, 'axk1-think': 14760962},
+    ('commonsense-mc', 1): {'ax31': 1785947, 'axk1-think': 16732394},
+    ('commonsense-mc', 2): {'ax31': 1861424, 'axk1-think': 14379117},
+    ('competition-math', 0): {'ax31': 1620428},
+    ('competition-math', 1): {'ax31': 2113405},
+    ('competition-math', 2): {'ax31': 4592442},
+    ('korean-reading', 0): {'ax31': 2429080},
+    ('korean-reading', 1): {'ax31': 2603683},
+    ('korean-reading', 2): {'ax31': 3117993},
+    ('logic-puzzle', 0): {'ax31': 3122980},
+    ('logic-puzzle', 1): {'ax31': 2427639},
+    ('logic-puzzle', 2): {'ax31': 3910399},
+    ('long-context', 0): {'ax31': 2113092},
+    ('long-context', 1): {'ax31': 2115003},
+    ('long-context', 2): {'ax31': 2114345},
+    ('symbolic-math', 0): {'ax31': 2169268},
+    ('symbolic-math', 1): {'ax31': 2335105},
+    ('symbolic-math', 2): {'ax31': 1159891},
+    ('word-problem', 0): {'ax31': 2042344},
+    ('word-problem', 1): {'ax31': 1944279},
+    ('word-problem', 2): {'ax31': 2038227},
+}
+
+# Fixed at design time, ordered by quality gain per unit of estimated cost.
+# Being a constant is what keeps the plan independent of input order.
+_UPGRADE_ORDER = (
+    (('korean-reading', 0), 'ax31'),
+    (('commonsense-mc', 2), 'ax31'),
+    (('symbolic-math', 0), 'ax31'),
+    (('commonsense-mc', 1), 'ax31'),
+    (('symbolic-math', 2), 'ax31'),
+    (('commonsense-mc', 0), 'ax31'),
+    (('korean-reading', 1), 'ax31'),
+    (('code-trace', 0), 'ax31'),
+    (('code-trace', 1), 'ax31'),
+    (('korean-reading', 2), 'ax31'),
+    (('symbolic-math', 1), 'ax31'),
+    (('code-trace', 2), 'ax31'),
+    (('logic-puzzle', 2), 'ax31'),
+    (('logic-puzzle', 1), 'ax31'),
+    (('word-problem', 0), 'ax31'),
+    (('logic-puzzle', 0), 'ax31'),
+    (('word-problem', 2), 'ax31'),
+    (('commonsense-mc', 2), 'axk1-think'),
+    (('long-context', 0), 'ax31'),
+    (('word-problem', 1), 'ax31'),
+    (('commonsense-mc', 1), 'axk1-think'),
+    (('commonsense-mc', 0), 'axk1-think'),
+    (('long-context', 2), 'ax31'),
+    (('competition-math', 0), 'ax31'),
+    (('competition-math', 1), 'ax31'),
+)
+
+# Fraction of each tier's budget the plan aims to reach. The gap to 100% is
+# the margin for cost drift between the training split and the evaluation
+# set, which is real: the same choices cost 1.213x the all-light baseline on
+# train and 1.318x on dev. Balanced gets the widest margin because it is the
+# tier whose estimate drifts most; premium stops well below its target
+# anyway, having run out of upgrades it can afford.
+_TIER_TARGET_USAGE = {
+    "fast": Decimal("0.85"),
+    "balanced": Decimal("0.80"),
+    "premium": Decimal("0.85"),
+}
+
+# Only premium may buy the think model, and only for the one family whose
+# think cost held up out of sample. Everywhere else the estimate proved
+# unusable: on held-out halves of the training split, think upgrades ran the
+# premium tier to 114% of its budget, which would score the tier zero.
+_TIER_ALLOWS_THINK = {"fast": False, "balanced": False, "premium": True}
+
+
+def group_key(features: PromptFeatures) -> Optional[Tuple[str, int]]:
+    """Return the (family, length band) group, or None if unrecognised."""
+
+    bounds = _LENGTH_BOUNDS.get(features.main_type)
+    if bounds is None:
+        return None
+    lower, upper = bounds
+    characters = features.character_count
+    band = 0 if characters <= lower else (1 if characters <= upper else 2)
+    return (features.main_type, band)
+
+
+def plan_models(
+    features: Sequence[PromptFeatures],
+    policy: RoutingPolicy,
+    tier: str,
+) -> List[str]:
+    """Pick a model per prompt, spending the tier budget across the batch.
+
+    Groups are upgraded whole or not at all, in a fixed order, so the result
+    depends on how many prompts fall in each group and never on the order
+    they arrive in or the ids they carry.
+    """
+
+    if tier not in TIERS:
+        raise ProtocolError(f"알 수 없는 tier: {tier}")
+    keys = [group_key(item) for item in features]
+    counts = Counter(key for key in keys if key in _GROUP_WEIGHT)
+    if not counts:
+        return [policy.light_model_id for _item in features]
+
+    chosen = {key: policy.light_model_id for key in counts}
+    multiplier = {key: _MULT_SCALE for key in counts}
+    cost = sum(
+        _GROUP_WEIGHT[key] * _MULT_SCALE * count for key, count in counts.items()
+    )
+    cap = int(
+        Decimal(cost)
+        * policy.tiers[tier].budget_multiplier
+        * _TIER_TARGET_USAGE[tier]
+    )
+    allows_think = _TIER_ALLOWS_THINK[tier]
+
+    for key, model_id in _UPGRADE_ORDER:
+        if key not in counts:
+            continue
+        if model_id == _THINK_MODEL and not allows_think:
+            continue
+        target = _GROUP_COST_MULTIPLIER[key].get(model_id)
+        if target is None or target <= multiplier[key]:
+            continue
+        delta = _GROUP_WEIGHT[key] * (target - multiplier[key]) * counts[key]
+        if cost + delta <= cap:
+            cost += delta
+            multiplier[key] = target
+            chosen[key] = model_id
+    return [chosen.get(key, policy.light_model_id) for key in keys]
+
+
 def make_submission(
     inputs: InputBatch,
     policy: RoutingPolicy,
@@ -307,14 +505,18 @@ def make_submission(
         raise ProtocolError(f"알 수 없는 tier: {tier}")
     if strategy not in {"always-light", "prompt-heuristic"}:
         raise ValueError(f"알 수 없는 baseline 라우터: {strategy}")
-    decisions = []
-    for episode in inputs.episodes:
-        model_id = (
-            policy.light_model_id
-            if strategy == "always-light"
-            else select_model(extract_features(episode), tier)
+    if strategy == "always-light":
+        models = [policy.light_model_id for _episode in inputs.episodes]
+    else:
+        models = plan_models(
+            [extract_features(episode) for episode in inputs.episodes],
+            policy,
+            tier,
         )
-        decisions.append(Decision(episode.episode_id, model_id))
+    decisions = [
+        Decision(episode.episode_id, model_id)
+        for episode, model_id in zip(inputs.episodes, models)
+    ]
     submission = Submission(
         schema_version=inputs.schema_version,
         challenge_id=inputs.challenge_id,
