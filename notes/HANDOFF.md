@@ -804,3 +804,58 @@ train 분류 정확도는 99.4%인데 dev는 96.4%였다. **정확도가 더 높
 진단이므로 오분류 영향을 과소평가한다.** dev 라벨을 쓰면 dev 참조가 되므로 동결 규칙에
 따라 수행하지 않았다. 비공개 평가의 AIME·긴 문맥 문체가 train과 다르면
 17.3의 시나리오 비중이 올라갈 수 있다.
+
+---
+
+## 18. messages형 입력 진단 (2026-08-16)
+
+스크립트: `notes/analysis/messages_probe.py`. 진단만 수행, 코드 미수정.
+
+**공개 train/dev는 messages형이 0%다**(0/1,760, 0/880). 따라서 prompt형을 messages형으로
+합성 변환해 측정했다. 라우터는 `episode_text()`가 role을 버리고 content를 개행으로
+이어붙인 문자열만 본다.
+
+### 18.1 분류 견고성
+
+| 변환 형태 | 분류 일치율 | 주요 변화 |
+|---|---:|---|
+| user 1개 | 100.0% | — |
+| system(EN 짧게)+user | **83.4%** | commonsense-mc→word-problem **166(전량)**, symbolic-math→word-problem 126 |
+| system(EN 길게)+user | 83.4% | 동일 |
+| system(KO)+user | **71.5%** | symbolic-math→korean-reading 255, word-problem→korean-reading 66 |
+| user 2개로 분할 | 98.6% | symbolic-math→word-problem 23 |
+| 역순(user 뒤 system) | 99.9% | 1 |
+
+깨지는 규칙은 **접두 의존 규칙**이다:
+- `body.startswith("Question:")` → `commonsense-mc` 166건 **100% 전부** 깨짐
+- `^Solve`, `^Calculate` 등 **`^` 앵커** 패턴 → `symbolic-math` 264건 중 126건(48%) 깨짐
+- 비율·길이 기반인 `korean-reading`·`long-context`는 영어 접두에 **0건** 영향
+
+**role 자체는 무시된다.** 순서와 길이만 영향을 주므로 system을 뒤에 붙이면 99.9% 유지된다.
+한글 system 접두는 반대로 374건을 `korean-reading`으로 끌어온다.
+
+### 18.2 planner 수준 영향 — 제한적
+
+| 변환 형태 | fast | balanced | premium | 최악 | final 변화 |
+|---|---:|---:|---:|---:|---:|
+| (원본 prompt형) | 84.9% | 78.2% | 48.5% | 84.9% | — |
+| system(EN 짧게)+user | 85.7% | 77.5% | 48.4% | 85.7% | −0.0023 |
+| system(EN 길게)+user | 87.3% | 76.5% | 46.1% | 87.3% | **−0.0069** |
+| system(KO)+user | 91.6% | 78.0% | 48.4% | **91.6%** | +0.0011 |
+| system+user+assistant | 86.5% | 77.9% | 48.4% | 86.5% | −0.0024 |
+| 역순(user 뒤 system) | 84.7% | 80.8% | 48.4% | 84.7% | +0.0004 |
+
+**예산 실패 없음**(최악 91.6%), 점수 손실 최대 0.0069.
+
+분류가 16.6% 흔들려도 영향이 이 정도인 것은 배치 배낭 구조 덕분이다. 오분류된 문항은
+그 그룹의 가격표로 다시 계산되고 배낭은 상한을 지킨다. 고정 유형 표였다면 같은 상황에서
+예산을 그대로 넘겼을 것이다.
+
+### 18.3 판단
+
+예산 실패가 없으므로 동결 정책(`6a6ae45`)을 유지한다. 다만 접두 의존 규칙의 취약성은
+실재하며, 비공개 평가가 system 프롬프트를 붙인 messages형이라면 가장 값어치 있는
+`commonsense-mc` 그룹을 통째로 놓친다. 수정한다면 vNext에서:
+접두 규칙을 **메시지 단위로** 적용하거나 `^` 앵커를 `(?:^|\n)`으로 완화하는 방향.
+그 경우 분류기 지문이 바뀌므로 **그룹 경계·배수·승격 순서 전체 재생성 + parity +
+train-only 전체 스트레스 + A/B**가 따라온다(scored dev 재실행 금지).
