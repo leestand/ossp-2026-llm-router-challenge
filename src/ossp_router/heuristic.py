@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+from . import routing_tables
 from .protocol import (
     TIERS,
     Decision,
@@ -227,71 +228,7 @@ def complexity_score(features: PromptFeatures) -> int:
     return score
 
 
-_LIGHT_MODEL = "ax31-light"
-_MID_MODEL = "ax31"
 _THINK_MODEL = "axk1-think"
-
-# Per-tier routing table, derived on the public training split only.
-#
-# Upgrades are ranked by (quality gain) / (cost increase) and packed until the
-# tier reaches 85% of its budget -- not 100%. The margin is deliberate: the
-# same table costs 1.213x the all-light baseline on train but 1.318x on dev,
-# because per-family output lengths drift between splits. A table tuned to
-# fill the budget on one split overruns it on another, and an overrun scores
-# the whole tier zero.
-#
-# Two families are never upgraded below premium. Long-context tracking scores
-# 0.49/0.52/0.55 across the three models while costing the most per item, and
-# competition math needs the think model to move at all (0.09 -> 0.82) at
-# roughly 1.17 credits per item, which alone would exceed the fast budget.
-# Attribute logic puzzles never use the think model: it scores below ax31.
-TIER_MODEL_BY_TYPE = {
-    "fast": {
-        # Only Korean reading fits. It is the best value per credit available
-        # within the remaining headroom, and its upgrade cost is the most
-        # stable across splits.
-        KOREAN_READING: _MID_MODEL,
-        COMMONSENSE_MC: _LIGHT_MODEL,
-        SYMBOLIC_MATH: _LIGHT_MODEL,
-        CODE_TRACE: _LIGHT_MODEL,
-        LOGIC_PUZZLE: _LIGHT_MODEL,
-        WORD_PROBLEM: _LIGHT_MODEL,
-        LONG_CONTEXT: _LIGHT_MODEL,
-        COMPETITION_MATH: _LIGHT_MODEL,
-    },
-    "balanced": {
-        KOREAN_READING: _MID_MODEL,
-        COMMONSENSE_MC: _MID_MODEL,
-        SYMBOLIC_MATH: _MID_MODEL,
-        CODE_TRACE: _MID_MODEL,
-        LOGIC_PUZZLE: _MID_MODEL,
-        WORD_PROBLEM: _MID_MODEL,
-        LONG_CONTEXT: _LIGHT_MODEL,
-        COMPETITION_MATH: _LIGHT_MODEL,
-    },
-    "premium": {
-        KOREAN_READING: _MID_MODEL,
-        # The only think upgrade that fits whole: short prompts keep its cost
-        # near 0.035 per item, where code and symbolic math need 0.11 or more.
-        COMMONSENSE_MC: _THINK_MODEL,
-        SYMBOLIC_MATH: _MID_MODEL,
-        CODE_TRACE: _MID_MODEL,
-        LOGIC_PUZZLE: _MID_MODEL,
-        WORD_PROBLEM: _MID_MODEL,
-        LONG_CONTEXT: _MID_MODEL,
-        COMPETITION_MATH: _LIGHT_MODEL,
-    },
-}
-
-
-def select_model(features: PromptFeatures, tier: str) -> str:
-    """Choose a model from the prompt family alone."""
-
-    if tier not in TIERS:
-        raise ProtocolError(f"알 수 없는 tier: {tier}")
-    # An unrecognised family falls back to the light model so that an
-    # unexpected prompt shape can never push a tier over its budget.
-    return TIER_MODEL_BY_TYPE[tier].get(features.main_type, _LIGHT_MODEL)
 
 
 # --- Batch budget planner ------------------------------------------------
@@ -311,106 +248,12 @@ def select_model(features: PromptFeatures, tier: str) -> str:
 # All arithmetic below is integer. Floats would be a portability hazard: a
 # last-bit difference could flip one accept/skip decision and change the
 # submission.
-_WEIGHT_SCALE = 10 ** 9  # light credits per item, scaled
-_MULT_SCALE = 10 ** 6  # cost relative to the light model, scaled
-
-_LENGTH_BOUNDS = {
-    'code-trace': (135, 205),
-    'commonsense-mc': (158, 189),
-    'competition-math': (232, 397),
-    'korean-reading': (290, 384),
-    'logic-puzzle': (381, 575),
-    'long-context': (15689, 62539),
-    'symbolic-math': (45, 79),
-    'word-problem': (164, 257),
-}
-
-_GROUP_WEIGHT = {
-    ('code-trace', 0): 818889,
-    ('code-trace', 1): 882667,
-    ('code-trace', 2): 1009468,
-    ('commonsense-mc', 0): 2011179,
-    ('commonsense-mc', 1): 2194036,
-    ('commonsense-mc', 2): 2433491,
-    ('competition-math', 0): 15874500,
-    ('competition-math', 1): 29149000,
-    ('competition-math', 2): 33373000,
-    ('korean-reading', 0): 724607,
-    ('korean-reading', 1): 901126,
-    ('korean-reading', 2): 784711,
-    ('logic-puzzle', 0): 2685298,
-    ('logic-puzzle', 1): 3061170,
-    ('logic-puzzle', 2): 2243298,
-    ('long-context', 0): 7648200,
-    ('long-context', 1): 28032000,
-    ('long-context', 2): 32983040,
-    ('symbolic-math', 0): 2742432,
-    ('symbolic-math', 1): 2824719,
-    ('symbolic-math', 2): 9454046,
-    ('word-problem', 0): 4134857,
-    ('word-problem', 1): 5431733,
-    ('word-problem', 2): 8186111,
-}
-
-# ax31 multipliers are group means. The think multiplier is the group's 75th
-# percentile instead: think output length has a heavy tail, so a mean
-# understates what a group actually costs on unseen data.
-_GROUP_COST_MULTIPLIER = {
-    ('code-trace', 0): {'ax31': 2266717},
-    ('code-trace', 1): {'ax31': 2742918},
-    ('code-trace', 2): {'ax31': 2592828},
-    ('commonsense-mc', 0): {'ax31': 1821477, 'axk1-think': 14760962},
-    ('commonsense-mc', 1): {'ax31': 1785947, 'axk1-think': 16732394},
-    ('commonsense-mc', 2): {'ax31': 1861424, 'axk1-think': 14379117},
-    ('competition-math', 0): {'ax31': 1620428},
-    ('competition-math', 1): {'ax31': 2113405},
-    ('competition-math', 2): {'ax31': 4592442},
-    ('korean-reading', 0): {'ax31': 2429080},
-    ('korean-reading', 1): {'ax31': 2603683},
-    ('korean-reading', 2): {'ax31': 3117993},
-    ('logic-puzzle', 0): {'ax31': 3122980},
-    ('logic-puzzle', 1): {'ax31': 2427639},
-    ('logic-puzzle', 2): {'ax31': 3910399},
-    ('long-context', 0): {'ax31': 2113092},
-    ('long-context', 1): {'ax31': 2115003},
-    ('long-context', 2): {'ax31': 2114345},
-    ('symbolic-math', 0): {'ax31': 2169268},
-    ('symbolic-math', 1): {'ax31': 2335105},
-    ('symbolic-math', 2): {'ax31': 1159891},
-    ('word-problem', 0): {'ax31': 2042344},
-    ('word-problem', 1): {'ax31': 1944279},
-    ('word-problem', 2): {'ax31': 2038227},
-}
-
-# Fixed at design time, ordered by quality gain per unit of estimated cost.
-# Being a constant is what keeps the plan independent of input order.
-_UPGRADE_ORDER = (
-    (('korean-reading', 0), 'ax31'),
-    (('commonsense-mc', 2), 'ax31'),
-    (('symbolic-math', 0), 'ax31'),
-    (('commonsense-mc', 1), 'ax31'),
-    (('symbolic-math', 2), 'ax31'),
-    (('commonsense-mc', 0), 'ax31'),
-    (('korean-reading', 1), 'ax31'),
-    (('code-trace', 0), 'ax31'),
-    (('code-trace', 1), 'ax31'),
-    (('korean-reading', 2), 'ax31'),
-    (('symbolic-math', 1), 'ax31'),
-    (('code-trace', 2), 'ax31'),
-    (('logic-puzzle', 2), 'ax31'),
-    (('logic-puzzle', 1), 'ax31'),
-    (('word-problem', 0), 'ax31'),
-    (('logic-puzzle', 0), 'ax31'),
-    (('word-problem', 2), 'ax31'),
-    (('commonsense-mc', 2), 'axk1-think'),
-    (('long-context', 0), 'ax31'),
-    (('word-problem', 1), 'ax31'),
-    (('commonsense-mc', 1), 'axk1-think'),
-    (('commonsense-mc', 0), 'axk1-think'),
-    (('long-context', 2), 'ax31'),
-    (('competition-math', 0), 'ax31'),
-    (('competition-math', 1), 'ax31'),
-)
+_WEIGHT_SCALE = routing_tables.WEIGHT_SCALE  # light credits per item, scaled
+_MULT_SCALE = routing_tables.MULT_SCALE  # cost relative to the light model
+_LENGTH_BOUNDS = routing_tables.LENGTH_BOUNDS
+_GROUP_WEIGHT = routing_tables.GROUP_WEIGHT
+_GROUP_COST_MULTIPLIER = routing_tables.GROUP_COST_MULTIPLIER
+_UPGRADE_ORDER = routing_tables.UPGRADE_ORDER
 
 # Fraction of each tier's budget the plan aims to reach. The gap to 100% is
 # the margin for cost drift between the training split and the evaluation
@@ -424,11 +267,21 @@ _TIER_TARGET_USAGE = {
     "premium": Decimal("0.85"),
 }
 
-# Only premium may buy the think model, and only for the one family whose
-# think cost held up out of sample. Everywhere else the estimate proved
-# unusable: on held-out halves of the training split, think upgrades ran the
-# premium tier to 114% of its budget, which would score the tier zero.
-_TIER_ALLOWS_THINK = {"fast": False, "balanced": False, "premium": True}
+# No tier buys the think model. Its cost cannot be estimated from a group
+# summary: output length is heavy-tailed, with a median of 1,571 tokens and a
+# maximum of 130,504 -- a single such prompt costs 3.4 credits, a fifth of the
+# premium budget for the public dev split. Even inside the one family that
+# looked stable, commonsense multiple choice, the longest think answer runs 17
+# times its own 75th percentile.
+#
+# Restricting think to that family and pricing it at the 75th percentile still
+# failed: across sixteen held-out halves of the training split, balanced
+# reached 99% of budget against an estimate of 84%. Raising the percentile did
+# not help, because it changed which groups were picked and overran further.
+# Since exceeding a budget scores the whole tier zero, and the think upgrades
+# on offer were worth about 0.002 of final score, the trade is not worth
+# taking.
+_TIER_ALLOWS_THINK = {"fast": False, "balanced": False, "premium": False}
 
 
 def group_key(features: PromptFeatures) -> Optional[Tuple[str, int]]:
@@ -474,8 +327,11 @@ def plan_models(
     )
     allows_think = _TIER_ALLOWS_THINK[tier]
 
-    for key, model_id in _UPGRADE_ORDER:
-        if key not in counts:
+    # Each entry names the model a group must already hold, so a group that
+    # skipped one step cannot jump to the next: cost is always charged from
+    # the model actually in place.
+    for key, previous, model_id in _UPGRADE_ORDER:
+        if key not in counts or chosen[key] != previous:
             continue
         if model_id == _THINK_MODEL and not allows_think:
             continue

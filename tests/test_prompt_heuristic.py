@@ -15,9 +15,9 @@ from decimal import Decimal
 
 from ossp_router.heuristic import (
     MAIN_TYPES,
-    TIER_MODEL_BY_TYPE,
     _GROUP_COST_MULTIPLIER,
     _GROUP_WEIGHT,
+    _LENGTH_BOUNDS,
     _MULT_SCALE,
     episode_text,
     extract_features,
@@ -133,21 +133,31 @@ class PromptHeuristicTest(unittest.TestCase):
                     ),
                 )
 
-    def test_tiers_use_conservative_monotonic_model_choices(self) -> None:
-        # A richer tier may never pick a cheaper model than a leaner one for
-        # the same prompt, for any prompt family the router recognises.
-        rank = {"ax31-light": 0, "ax31": 1, "axk1-think": 2}
+    def test_every_family_has_a_group_and_a_price(self) -> None:
+        # A family with no entry would be routed light by the fallback and
+        # never priced, which hides a gap instead of failing loudly.
         for main_type in MAIN_TYPES:
             with self.subTest(main_type=main_type):
-                ranks = [
-                    rank[TIER_MODEL_BY_TYPE[tier][main_type]]
-                    for tier in ("fast", "balanced", "premium")
-                ]
-                self.assertEqual(sorted(ranks), ranks)
-        # Every family must be routable in every tier.
+                self.assertIn(main_type, _LENGTH_BOUNDS)
+                for band in (0, 1, 2):
+                    self.assertIn((main_type, band), _GROUP_WEIGHT)
+                    self.assertIn((main_type, band), _GROUP_COST_MULTIPLIER)
+
+    def test_no_tier_buys_the_think_model(self) -> None:
+        # Think cost cannot be estimated from a group summary; see the note on
+        # _TIER_ALLOWS_THINK. Any submission offering it is a regression.
+        batch = load_input(ROOT / "data/toy/inputs.json")
         for tier in ("fast", "balanced", "premium"):
             with self.subTest(tier=tier):
-                self.assertEqual(set(MAIN_TYPES), set(TIER_MODEL_BY_TYPE[tier]))
+                self.assertNotIn(
+                    "axk1-think",
+                    {
+                        decision.model_id
+                        for decision in make_submission(
+                            batch, self.policy, tier
+                        ).decisions
+                    },
+                )
 
     def test_every_prompt_in_a_group_gets_the_same_model(self) -> None:
         # Whole-group upgrades are what make the plan independent of input
