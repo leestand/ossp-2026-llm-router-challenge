@@ -653,7 +653,7 @@ premium 0.6811→0.6712로 세 등급 모두 바뀌어 final이 −0.0065였다.
 **동결 코드 지문**:
 `heuristic.py` sha256 `4e165f56d6593e04ed7b30d25cf5aa6025e4a10b7927a2e028ec3adcfb066fa4`
 `routing_tables.py` sha256 `f3f78faa43622aa48f527c49329ddd4b73abb773474c425565f32a710456f1d9`
-**직전 커밋**: `da62bb0` (동결 커밋 SHA는 16.6에 기록)
+**동결 커밋**: `6a6ae45` (직전 `da62bb0`)
 
 **공식** (`notes/analysis/declare_range.py`, train만 사용):
 ```
