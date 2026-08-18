@@ -80,7 +80,6 @@ GROUP_COST_MULTIPLIER = {
 
 UPGRADE_ORDER = (
     (('korean-reading', 0), 'ax31-light', 'ax31'),
-    (('symbolic-math', 2), 'ax31-light', 'ax31'),
     (('commonsense-mc', 2), 'ax31-light', 'ax31'),
     (('symbolic-math', 0), 'ax31-light', 'ax31'),
     (('commonsense-mc', 1), 'ax31-light', 'ax31'),
@@ -98,7 +97,5 @@ UPGRADE_ORDER = (
     (('logic-puzzle', 0), 'ax31-light', 'ax31'),
     (('long-context', 0), 'ax31-light', 'ax31'),
     (('word-problem', 1), 'ax31-light', 'ax31'),
-    (('competition-math', 0), 'ax31-light', 'ax31'),
     (('long-context', 2), 'ax31-light', 'ax31'),
-    (('competition-math', 1), 'ax31-light', 'ax31'),
 )

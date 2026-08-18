@@ -32,7 +32,10 @@ import json
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from design_groups import bucket_bounds, calibrate, upgrade_order
+import design_groups
+from design_groups import (
+    admissible_order, bucket_bounds, calibrate, group_instability, upgrade_order,
+)
 from train_only_groups import instability
 
 from ossp_router import heuristic, routing_tables
@@ -249,7 +252,28 @@ def check_two(rows, policy, variant, group_max_r, tier="fast"):
     return {"ratio": ratio, "detail": detail, "limit": limit, "solo": solo}
 
 
+def install_exclusions():
+    """vNext2 의 승격 자격 박탈을 재보정에도 동일하게 적용한다.
+
+    배제는 배치마다 다시 정하는 값이 아니라 정책의 일부다. 전체 train 에서 한 번
+    정하고, 홀드아웃·구성비·tail 재보정은 모두 같은 집합을 쓴다.
+    """
+
+    rows, policy, _digests = design_groups.load("train")
+    bounds = bucket_bounds(rows)
+    table = calibrate(rows, bounds)
+    max_r = group_instability(rows, bounds)
+    _order, dropped = admissible_order(
+        upgrade_order(table), table, rows, bounds, policy, max_r
+    )
+    design_groups._EXCLUDED_GROUPS = frozenset(key for key, _w, _r in dropped)
+    return design_groups._EXCLUDED_GROUPS
+
+
 def main() -> int:
+    excluded = install_exclusions()
+    print(f"승격 자격 박탈 {len(excluded)}그룹: "
+          f"{sorted(excluded) if excluded else '없음'}\n")
     rows, policy = load_rows()
     print("=== 그룹별 train 내부 max(r) 산출 (64회 분할) ===")
     group_max_r = instability(rows)
