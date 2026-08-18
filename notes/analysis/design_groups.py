@@ -20,13 +20,14 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import sys
 from decimal import Decimal, localcontext
 from pathlib import Path
 from statistics import quantiles
 
 from ossp_router import heuristic
-from ossp_router.heuristic import classify_main_type
+from ossp_router.heuristic import UNKNOWN, classify_main_type
 from ossp_router.protocol import load_bundled_policy
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +102,8 @@ def bucket_bounds(rows):
 
     lengths = {}
     for row in rows:
+        if row["type"] == UNKNOWN:
+            continue  # 값을 매길 수 없는 유형은 그룹을 만들지 않는다 (light 고정)
         lengths.setdefault(row["type"], []).append(row["chars"])
     bounds = {}
     for main_type, values in lengths.items():
@@ -113,6 +116,8 @@ def bucket_bounds(rows):
 
 
 def group_of(row, bounds):
+    if row["type"] not in bounds:
+        return None  # UNKNOWN. planner 도 group_key 가 None 이면 light 로 둔다.
     low, high = bounds[row["type"]]
     chars = row["chars"]
     return (row["type"], 0 if chars <= low else (1 if chars <= high else 2))
@@ -123,7 +128,10 @@ def calibrate(rows, bounds):
 
     members = {}
     for row in rows:
-        members.setdefault(group_of(row, bounds), []).append(row)
+        key = group_of(row, bounds)
+        if key is None:
+            continue
+        members.setdefault(key, []).append(row)
     table = {}
     with localcontext() as context:
         context.prec = 80
@@ -149,6 +157,12 @@ def calibrate(rows, bounds):
     return table
 
 
+# 승격 자격을 박탈당한 그룹. main 이 전체 train 에서 한 번 정하고, 이후 모든 재보정
+# (홀드아웃·구성비·tail stress)이 같은 집합을 쓴다. UPGRADE_ORDER 는 출하되는 상수이므로
+# 배제는 배치마다 다시 계산되는 값이 아니라 정책의 일부다.
+_EXCLUDED_GROUPS = frozenset()
+
+
 def upgrade_order(table, allowed=ALLOWED_MODELS):
     """승격 후보를 **증분 효율** 내림차순 고정 리스트로.
 
@@ -161,6 +175,8 @@ def upgrade_order(table, allowed=ALLOWED_MODELS):
     with localcontext() as context:
         context.prec = 80
         for key, entry in table.items():
+            if key in _EXCLUDED_GROUPS:
+                continue
             for previous, target in zip(chain, chain[1:]):
                 delta_mult = entry["mult"][target] - entry["mult"][previous]
                 gain = entry["score"][target] - entry["score"][previous]
@@ -300,6 +316,29 @@ def stress_composition(rows, policy, results):
                 )
 
 
+def stress_unknown_share(rows, policy, results):
+    """미지 유형 비중 stress: 배치의 일부가 어느 규칙에도 안 걸리는 경우.
+
+    vNext 의 핵심 시나리오다. UNKNOWN 은 추정 기준선에서 빠지고 실제 예산 분모에는
+    들어가므로 실사용률이 내려가야 정상이다(안전한 방향). 가정하지 않고 잰다.
+    """
+
+    bounds = bucket_bounds(rows)
+    table = calibrate(rows, bounds)
+    order = upgrade_order(table)
+    for share, cut in ((10, 25), (30, 76), (50, 127)):
+        skewed = [
+            dict(row, type=UNKNOWN) if row["digest"][3] < cut else row
+            for row in rows
+        ]
+        label = f"unknown:{share}%"
+        for tier in TIERS:
+            outcome = evaluate(skewed, bounds, table, order, tier, policy)
+            results.setdefault(tier, []).append(
+                (outcome["r"], label, outcome["usage"])
+            )
+
+
 def stress_tail(rows, policy, results):
     """비용 상위 문항 과대표집 (heavy tail)."""
 
@@ -319,18 +358,141 @@ def stress_tail(rows, policy, results):
 
 
 # --------------------------------------------------------------------------
+# 동시 극단값을 사전 제약으로 (vNext2)
+
+
+def group_instability(rows, bounds):
+    """그룹별 train 내부 max(r). train_only_groups 의 절차를 그대로 쓴다.
+
+    프롬프트 sha256 바이트 k(0~31)로 반분할하고 양방향, 그룹당 최대 64회.
+    r = (평가쪽 문항당 차액) / (보정쪽 문항당 차액). 한쪽 표본 5문항 미만이면 제외.
+    집계는 max 만. 평균은 쓰지 않는다.
+    """
+
+    def mean_delta(members):
+        return sum(
+            (r[AX31][1] - r[LIGHT][1] for r in members), Decimal(0)
+        ) / Decimal(len(members))
+
+    samples = {}
+    with localcontext() as context:
+        context.prec = 80
+        for index in range(32):
+            half_a = [r for r in rows if r["digest"][index] % 2 == 0]
+            half_b = [r for r in rows if r["digest"][index] % 2 == 1]
+            for fit, check in ((half_a, half_b), (half_b, half_a)):
+                by_fit, by_check = {}, {}
+                for row in fit:
+                    key = group_of(row, bounds)
+                    if key is not None:
+                        by_fit.setdefault(key, []).append(row)
+                for row in check:
+                    key = group_of(row, bounds)
+                    if key is not None:
+                        by_check.setdefault(key, []).append(row)
+                for key, left in by_fit.items():
+                    right = by_check.get(key, [])
+                    if len(left) < 5 or len(right) < 5:
+                        continue
+                    estimated = mean_delta(left)
+                    if estimated <= 0:
+                        continue
+                    samples.setdefault(key, []).append(mean_delta(right) / estimated)
+    return {key: max(values) for key, values in samples.items() if values}
+
+
+def simultaneous_ratio(chosen, deltas, light_total, tier, policy, max_r):
+    """검증 2 의 계산식 그대로: all-light + sum(그룹 실차액 x 그 그룹의 max r)."""
+
+    with localcontext() as context:
+        context.prec = 80
+        total = light_total
+        for key, model_id in chosen.items():
+            if model_id == LIGHT:
+                continue
+            total += deltas[(key, model_id)] * max_r[key]
+        return total / (light_total * policy.tiers[tier].budget_multiplier)
+
+
+def admissible_order(candidates, table, rows, bounds, policy, max_r):
+    """동시 극단 상한이 예산 100%를 넘게 만드는 그룹의 승격 자격을 박탈한다.
+
+    새 임계값은 없다. 동결된 검증 2(등급이 고른 **모든** 그룹에 각자의 train 내부
+    max(r)을 동시에 적용한 상한 <= 예산 100%)를, 사후 판정이 아니라 순서를 만들 때의
+    제약으로 옮겨 적용할 뿐이다.
+
+    상한은 각 항이 음이 아니라 집합에 대해 단조 증가하므로, "사다리의 모든 도달 가능한
+    접두사"를 검사하는 것은 각 등급의 **실현 선택 집합**을 검사하는 것과 동치다.
+    검사는 세 등급 전부에 대해 한다. UPGRADE_ORDER 는 등급 공용이기 때문이다.
+
+    max(r)을 잴 수 없는 그룹도 제외한다. 상한을 정의할 수 없다는 뜻이고,
+    train_only_groups 가 이미 동결해 둔 원칙("측정 불가 그룹은 승격 후보에서 제외")이다.
+    """
+
+    counts = {}
+    for row in rows:
+        key = group_of(row, bounds)
+        if key in table:
+            counts[key] = counts.get(key, 0) + 1
+    deltas = {}
+    with localcontext() as context:
+        context.prec = 80
+        light_total = sum((r[LIGHT][1] for r in rows), Decimal(0))
+        for key in counts:
+            members = [r for r in rows if group_of(r, bounds) == key]
+            for model_id in MODELS:
+                if model_id == LIGHT:
+                    continue
+                deltas[(key, model_id)] = sum(
+                    (r[model_id][1] - r[LIGHT][1] for r in members), Decimal(0)
+                )
+
+    order, dropped = [], []
+    for item in candidates:
+        key = item[0]
+        if key not in max_r:
+            dropped.append((key, "측정 불가", None))
+            continue
+        trial = tuple(order) + (item,)
+        worst = None
+        for tier in TIERS:
+            chosen, _est = plan(
+                counts, table, trial,
+                policy.tiers[tier].budget_multiplier, TIER_TARGET[tier],
+            )
+            ratio = simultaneous_ratio(
+                chosen, deltas, light_total, tier, policy, max_r
+            )
+            if ratio > 1 and (worst is None or ratio > worst[1]):
+                worst = (tier, ratio)
+        if worst is None:
+            order.append(item)
+        else:
+            dropped.append((key, worst[0], worst[1]))
+    return tuple(order), dropped
+
+
+# --------------------------------------------------------------------------
 # 상수 생성
 
 
 def classifier_fingerprint():
     """분류 규칙이 바뀌면 값이 달라지는 지문."""
 
-    parts = [inspect.getsource(heuristic.classify_main_type)]
+    parts = [
+        inspect.getsource(heuristic.classify_main_type),
+        inspect.getsource(heuristic._looks_like_word_problem),
+    ]
+    # 이름 끝을 열거하는 대신 컴파일된 패턴을 전부 담는다. 규칙을 하나 더 추가했을 때
+    # 지문이 조용히 그대로 남는 일을 막는다.
     for name in dir(heuristic):
-        if name.startswith("_") and name.endswith(
-            ("MARKERS", "QUESTION", "BODY")
-        ):
-            parts.append(repr(getattr(heuristic, name)))
+        if not name.startswith("_"):
+            continue
+        value = getattr(heuristic, name)
+        if isinstance(value, re.Pattern):
+            parts.append(f"{name}={value.pattern}")
+    parts.append(f"_LONG_CONTEXT_CHARS={heuristic._LONG_CONTEXT_CHARS}")
+    parts.append(f"_ASK_PREFIXES={heuristic._ASK_PREFIXES}")
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -378,10 +540,31 @@ def emit(bounds, table, order, digests, path):
 
 
 def main(argv) -> int:
+    global _EXCLUDED_GROUPS
+
     rows, policy, digests = load("train")
     bounds = bucket_bounds(rows)
     table = calibrate(rows, bounds)
-    order = upgrade_order(table)
+
+    # vNext2: 동시 극단값을 사후 판정이 아니라 순서 생성의 사전 제약으로 적용한다.
+    max_r = group_instability(rows, bounds)
+    order, dropped = admissible_order(
+        upgrade_order(table), table, rows, bounds, policy, max_r
+    )
+    _EXCLUDED_GROUPS = frozenset(key for key, _why, _ratio in dropped)
+
+    print("=== 승격 자격 박탈 (동시 극단 상한 > 예산 100%) ===")
+    if not dropped:
+        print("  없음")
+    for key, why, ratio in dropped:
+        name = f"{key[0]} L{key[1]}"
+        factor = max_r.get(key)
+        shown = f"max(r)={factor:.3f}" if factor is not None else "max(r) 없음"
+        if ratio is None:
+            print(f"  {name:<22}{shown:>18}   {why}")
+        else:
+            print(f"  {name:<22}{shown:>18}   {why} 등급에서 {ratio:.1%}")
+    print()
 
     print(f"=== 그룹 정의 (train {len(rows)}문항, 유형별 33%/67% 분위수) ===")
     print(f"{'유형':<20}{'n':>6}{'L0 <=':>9}{'L1 <=':>9}")
@@ -418,6 +601,7 @@ def main(argv) -> int:
     results: dict = {}
     stress_holdout(rows, policy, results)
     stress_composition(rows, policy, results)
+    stress_unknown_share(rows, policy, results)
     stress_tail(rows, policy, results)
 
     print(f"기준: 목표사용률 x max(r) < 1,  r = 실사용률 / 추정사용률")

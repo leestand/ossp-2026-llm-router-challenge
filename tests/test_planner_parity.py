@@ -138,15 +138,23 @@ class PlannerParityTest(unittest.TestCase):
         # measured group costs no longer apply until the tables are rebuilt.
         import hashlib
         import inspect
+        import re
 
         from ossp_router import heuristic
 
-        parts = [inspect.getsource(heuristic.classify_main_type)]
+        # Mirrors notes/analysis/design_groups.py:classifier_fingerprint.
+        parts = [
+            inspect.getsource(heuristic.classify_main_type),
+            inspect.getsource(heuristic._looks_like_word_problem),
+        ]
         for name in dir(heuristic):
-            if name.startswith("_") and name.endswith(
-                ("MARKERS", "QUESTION", "BODY")
-            ):
-                parts.append(repr(getattr(heuristic, name)))
+            if not name.startswith("_"):
+                continue
+            value = getattr(heuristic, name)
+            if isinstance(value, re.Pattern):
+                parts.append(f"{name}={value.pattern}")
+        parts.append(f"_LONG_CONTEXT_CHARS={heuristic._LONG_CONTEXT_CHARS}")
+        parts.append(f"_ASK_PREFIXES={heuristic._ASK_PREFIXES}")
         fingerprint = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
         self.assertEqual(routing_tables.CLASSIFIER_FINGERPRINT, fingerprint)
 
