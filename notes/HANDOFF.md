@@ -924,7 +924,11 @@ HEAD    :src/ossp_router  c3e646bc7c843d89df57dbceac74ec7191077462
 | train-premium | `9fd9afea59bcbab7…` |
 | dev-fast | `d9e59665c2b8ff12…` |
 | dev-balanced | `cf1569e8c00e6824…` |
-| dev-premium | `aae5e66ac4848929…` |
+| dev-premium | `aae5e66ac484892b…` |
+
+> 정정(2026-08-18): 이 표의 dev-premium 값은 처음에 `aae5e66ac4848929…`로 적혀 있었다.
+> 19.4의 재측정에서 참값이 `aae5e66ac484892b…`임을 확인했다. `src/` 트리 해시가 `6a6ae45`
+> 이후 불변이고 fast·balanced 값은 그대로 일치하므로 **산출물이 아니라 기록의 오타**다.
 
 **(c) 변경 범위**
 `6a6ae45` 이후 커밋이 건드린 파일은 **`notes/`뿐이다** (HANDOFF, 진단 스크립트 3종).
@@ -936,3 +940,64 @@ HEAD    :src/ossp_router  c3e646bc7c843d89df57dbceac74ec7191077462
 
 > **규칙**: 제출까지 runtime 경로(`src/`, `.dockerignore`, `container/`)를 건드리는 커밋이
 > 생기면 **19.3의 (a)(b)(c) 증명과 19.2의 컨테이너 검증을 반복한다.**
+
+### 19.4 릴리스 후보 동결 — `rc-esafe-v1` (2026-08-18)
+
+think 예측(challenger)을 시작하기 전에, **제출 가능한 상태를 먼저 태그로 고정한다.**
+challenger가 실패하면 아무 재작업 없이 이 태그를 제출한다.
+
+**(a) RC 대상 확정**
+
+| 커밋 | `src/ossp_router` 트리 해시 |
+|---|---|
+| `6a6ae45` (정책 동결) | `c3e646bc7c843d89df57dbceac74ec7191077462` |
+| `9ed6057` (패키징) | `c3e646bc7c843d89df57dbceac74ec7191077462` |
+| `c7c09e9` (문서) | `c3e646bc7c843d89df57dbceac74ec7191077462` |
+
+`9ed6057` 이후 변경은 `notes/CHANGES_FROM_UPSTREAM.md`, `notes/README_routing_tables.md`
+두 문서뿐이므로 **최신 커밋을 RC로 삼아도 runtime은 동일하다.**
+
+**(b) `.dockerignore` 재발 방지책 — 빌드 중 import smoke test**
+
+19.1의 사고(허용목록 누락 → 평가 시 전 등급 ImportError)를 막는 두 안 중 후자를 택했다.
+
+- 기각: 허용목록을 `src/ossp_router/**/*.py` 글롭으로 교체.
+  `src/ossp_router/`에는 **운영진 원본이 의도적으로 이미지에서 제외한** `public_runtime.py`,
+  `tiebreak_latency.py`가 있다. 글롭은 이 둘을 근거 없이 이미지에 싣는다.
+  또한 "자동 포함"이라 누락이 조용히 지나갈 여지가 남는다.
+- 채택: `container/Dockerfile`의 `COPY` 직후에 **이미지에 실린 `ossp_router` 모듈을 전부
+  import 하는 `RUN`** 추가. 실리는 파일 집합은 그대로 두고, 누락은 **빌드에서 실패**시킨다.
+  (구형 빌더 호환을 위해 heredoc 대신 한 줄 `python3 -c`로 작성.)
+
+**음성 대조 (이 장치가 실제로 사고를 잡는지 확인)**
+
+`.dockerignore`에서 `!src/ossp_router/routing_tables.py`를 일시 제거하고 빌드:
+
+```
+ImportError: cannot import name 'routing_tables' from 'ossp_router'
+ERROR: failed to build: ... did not complete successfully: exit code: 1
+```
+
+19.1과 **정확히 같은 오류로 빌드가 실패**했다. 확인 후 `.dockerignore`는 즉시 복원했다.
+정상 빌드에서는 `import smoke ok: 11 modules`.
+
+**(c) 재빌드 후 검증 (19.2 반복, 전부 통과)**
+
+이미지 `ossp-router:rc1`, `linux/arm64`, 22.96MB,
+id `sha256:7127b9c88026011f019a5cfab057fd1999e7a94619ea26902e0204ce3f885807`.
+
+| 항목 | 결과 |
+|---|---|
+| check_runtime 3등급 × 3반복 | **전부 PASS** (fast 3.33 / balanced 3.04 / premium 3.08초 최대, 한도 90초) |
+| 반복 간 바이트 결정성 | 등급별 고유 `output_sha256` **1개** |
+| 시뮬레이터 ↔ 컨테이너 parity | dev 880 × 3등급 **880/880 일치, mismatch 0** |
+| 컨테이너 ↔ 로컬 제출 파일 | 3등급 모두 **바이트 동일** |
+
+컨테이너가 낸 dev 제출 파일의 sha256은 19.3(b)의 로컬 산출값과 같다
+(fast `d9e59665c2b8ff12…`, balanced `cf1569e8c00e6824…`, premium `aae5e66ac484892b…`).
+
+**(d) 이후 규칙**
+
+- 이 브랜치(`feat/type-based-routing`)의 `src/ossp_router/routing_tables.py`는 **변경 금지**.
+- think 예측 작업은 **별도 challenger 브랜치**에서만 한다(감사 권고: E-safe와 완전 분리).
+- challenger가 채택 기준을 하나라도 못 넘으면 **폐기하고 `rc-esafe-v1`을 제출**한다.
