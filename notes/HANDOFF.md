@@ -1055,3 +1055,88 @@ premium 0.9147 로 **세 등급 모두 RC(0.8892 / 0.8887 / 0.9243)보다 여유
 대가는 train 점수다: balanced −0.0026, premium −0.0057, final 0.6539 → **0.6514**.
 fast는 애초에 박탈된 그룹에 닿지 못해 손실이 0이다. 이번 목적이 점수가 아니라 견고성이고,
 예산 초과 시 잃는 것이 등급 하나의 전부(≈0.2)라는 비대칭이 그대로이므로 규칙대로 채택한다.
+
+---
+
+## 22. 제출 후보 확정과 전체 동결 (2026-08-19)
+
+### 22.1 제출 후보 = vNext2
+
+머지 커밋 `25bdc28` (브랜치 `feat/type-based-routing`, 태그 `rc-vnext2-v1`).
+
+**근거**: train-only 관문 전체 통과 — 스트레스 40종, parity, 동시 극단값, 컨테이너 재빌드.
+세 등급 모두 예산 안전 여유가 개선됐다(목표×max(r): fast 0.8892 → **0.8826**,
+balanced 0.8887 → **0.8448**, premium 0.9243 → **0.9147**). train final이 0.6539 →
+0.6514로 **0.0025 낮은 것은 구조적 위험을 제거한 대가**다. 박탈된 `symbolic-math L2`는
+train 내부 max(r)이 65.175로, E-safe는 이 그룹을 규칙이 아니라 우연히(fast 예산이 먼저
+소진돼서) 피하고 있었다.
+
+### 22.2 ⚠️ dev 상태
+
+> **vNext2는 scored dev를 확인하지 않았다** (봉인 규칙: 동결 후 dev self-check는 1회만
+> 허용했고 그 1회는 E-safe에서 소진했다).
+> **E-safe의 dev final 0.668181은 vNext2의 성능이 아니라 직전 버전의 참고치다.**
+
+vNext2의 dev 성능은 **미측정**이다. 세 등급의 dev 결정 벡터 중 **fast는 E-safe와 바이트
+동일**(`d9e59665c2b8ff12…`)하므로 fast에 한해서는 0.6358 / 1.0568이 그대로 유효하다.
+balanced·premium은 결정이 달라졌으므로 dev 수치를 인용하면 안 된다.
+
+### 22.3 §19.3 동등성 증명 (머지 커밋 기준, 재실행)
+
+**(a) src 트리 해시 동일**
+```
+rc-vnext2-v1                27e322914b894dd247f0ee2978c59786dcb7097e
+vnext2/order-admissibility  27e322914b894dd247f0ee2978c59786dcb7097e
+25bdc28 (머지)              27e322914b894dd247f0ee2978c59786dcb7097e
+```
+
+**(b) 결정 벡터 바이트 동등** — `9fd6121`의 `src`를 `git archive`로 꺼내 별도 실행한 결과와
+머지 커밋 실행 결과를 train/dev × 3등급 = 6개 파일 비교: **전부 동일**.
+
+| 파일 | sha256 |
+|---|---|
+| train-fast | `3f8b590ba6d6f722…` |
+| train-balanced | `1e0a8479df114f11…` |
+| train-premium | `8cfc3dc3e5ff252b…` |
+| dev-fast | `d9e59665c2b8ff12…` |
+| dev-balanced | `9f9ec0f3fe685fa1…` |
+| dev-premium | `b0bbe33e6ccb4555…` |
+
+`train-fast`와 `dev-fast`는 **E-safe(19.3)의 값과 같다.** fast의 승격 선택이 바뀌지 않았음이
+바이트 수준에서 확인된다 — 22.1의 "fast 손실 0"과 일치한다.
+
+**(c) 변경 범위** — `rc-esafe-v1` 이후 runtime 경로에서 바뀐 파일은
+`src/ossp_router/heuristic.py`, `src/ossp_router/routing_tables.py` **둘뿐이다.**
+`.dockerignore`와 `container/`는 불변.
+
+### 22.4 컨테이너 검증 (머지 커밋에서 재빌드)
+
+이미지 `ossp-router:submit`, `linux/arm64`,
+id **`sha256:deddc88147e578fff735aef847de886f81472ec34d4b8329c8e376751b8a3c01`**.
+vnext2 브랜치에서 빌드한 이미지와 **digest가 같다** — 빌드가 재현 가능하고 이미지가
+제출 커밋과 일치한다(제출 규칙상 `commit_sha`와 이미지가 같은 커밋이어야 한다).
+
+| 항목 | 결과 |
+|---|---|
+| 빌드 중 import smoke test | `import smoke ok: 11 modules` |
+| check_runtime 3등급 × 3반복 | **전부 PASS** (2.72 / 2.55 / 2.53초, 한도 90초) |
+| 반복 간 바이트 결정성 | 등급별 고유 `output_sha256` 1개 |
+| 시뮬레이터 ↔ 컨테이너 parity | dev 880 × 3등급 **880/880**, 제출 파일 **바이트 동일** |
+| ID·순서 셔플 감사 | 역순 + `opaque-NNNNNN` 치환 → 불일치 0 (21에서 동일 이미지로 수행) |
+
+### 22.5 🔒 전체 동결 선언
+
+**이번이 마지막 정책 사이클이었다. 이 시점부터 다음을 변경하지 않는다:**
+
+- `src/ossp_router/heuristic.py` (분류 규칙, planner, 목표 사용률)
+- `src/ossp_router/routing_tables.py` (길이 경계, 그룹 상수, 승격 순서)
+- `.dockerignore`, `container/`
+- 등급별 목표 사용률(fast 0.85 / balanced 0.80 / premium 0.85)
+
+**남은 작업은 제출 준비뿐이다**: 팀 저장소(origin/team) push, 제출 메타데이터
+(`commit_sha` = `25bdc28`, 이미지 digest), 결과보고서 작성.
+
+동결 이후 결함이 발견되면 **고치기 전에 먼저 보고한다.** 마감 전 마지막 며칠에 정책을
+건드리는 것은 지금까지 두 번(단계 2 예산 초과, `.dockerignore` 누락) 사고를 냈던 방식이다.
+
+**scored dev self-check는 제출 전까지 실행하지 않는다.**
