@@ -63,6 +63,13 @@ SYMBOLIC_MATH = "symbolic-math"
 COMPETITION_MATH = "competition-math"
 WORD_PROBLEM = "word-problem"
 
+# Content that matches no family rule. Deliberately absent from MAIN_TYPES and
+# from the generated tables: with no length bounds, `group_key` returns None,
+# so the planner leaves it on the light model and never offers it an upgrade.
+# A group whose cost cannot be estimated is a group we must not buy.
+UNKNOWN = "unknown"
+
+# Families that carry a price. UNKNOWN is not one of them, by design.
 MAIN_TYPES = (
     CODE_TRACE,
     KOREAN_READING,
@@ -94,19 +101,25 @@ _LOGIC_PUZZLE_BODY = re.compile(
     rf"\b(?:is|are) (?:not )?{_ATTR_ADJ}\b|\b{_REL_VERBS}\b"
 )
 
-# Anchored alternatives below rely on ^ and $ meaning start/end of the whole
-# prompt, so this pattern must stay non-MULTILINE.
+# `^` below means the start of a line, not just of the whole prompt, so a
+# system message or an earlier turn cannot hide a marker. `$` still means the
+# end of the prompt, so this pattern must stay non-MULTILINE.
+#
+# The one alternative that pairs `^` with `$` keeps whole-prompt anchoring. It
+# targets a prompt that is nothing but a short expression, and widening it made
+# a competition item leak into symbolic-math on `\nis divided by 1000.` --
+# exactly the misclassification direction 17.3 records as a residual risk.
 _SYMBOLIC_MATH_MARKERS = re.compile(
-    r"\*\*|\bwrt\b|\bSimplify\b|^Calculate\b|^Round\b|^Sort\b|\bin base\b|"
-    r"derivative|^Which is|^Let [a-z]\(|^Solve\b|\bprob of\b|"
+    r"\*\*|\bwrt\b|\bSimplify\b|(?:^|\n)Calculate\b|(?:^|\n)Round\b|(?:^|\n)Sort\b|\bin base\b|"
+    r"derivative|(?:^|\n)Which is|(?:^|\n)Let [a-z]\(|(?:^|\n)Solve\b|\bprob of\b|"
     r"\bprob of picking\b|common (?:factor|multiple|denominator)|"
-    r"^Suppose -?\d*[a-z]|^Let [a-z] (?:be|=)|^Put |^Is -?\d|^Does \d|"
-    r"^List the|^Convert|^Work out|^Add |^Multiply |^Divide |^Subtract |"
-    r"^Total of|^Sum of|^Product of|^Evaluate|^Express|^Rearrange|^Collect|"
-    r"^Factoriz|^What comes next|^Expand\b|rounded to|^In base|"
+    r"(?:^|\n)Suppose -?\d*[a-z]|(?:^|\n)Let [a-z] (?:be|=)|(?:^|\n)Put |(?:^|\n)Is -?\d|(?:^|\n)Does \d|"
+    r"(?:^|\n)List the|(?:^|\n)Convert|(?:^|\n)Work out|(?:^|\n)Add |(?:^|\n)Multiply |(?:^|\n)Divide |(?:^|\n)Subtract |"
+    r"(?:^|\n)Total of|(?:^|\n)Sum of|(?:^|\n)Product of|(?:^|\n)Evaluate|(?:^|\n)Express|(?:^|\n)Rearrange|(?:^|\n)Collect|"
+    r"(?:^|\n)Factoriz|(?:^|\n)What comes next|(?:^|\n)Expand\b|rounded to|(?:^|\n)In base|"
     r"(?:picked|chosen) without replacement|nearest to|"
-    r"^-?\d+(?:\.\d+)?\s*[-+*/]|^\(+-?\d|"
-    r"^What is (?:the )?(?:-?\d|prob|value of)|"
+    r"(?:^|\n)-?\d+(?:\.\d+)?\s*[-+*/]|(?:^|\n)\(+-?\d|"
+    r"(?:^|\n)What is (?:the )?(?:-?\d|prob|value of)|"
     r"\b(?:units|tens|hundreds|thousands|millions|ten thousands|"
     r"hundred thousands|ten millions|hundred millions|billions) digit\b|"
     r"\bproduct of -?\d|\bdifference between -?\d|\bprime factors\b|"
@@ -130,27 +143,79 @@ _COMPETITION_MARKERS = re.compile(
 )
 
 
-def classify_main_type(text: str) -> str:
-    """Return the prompt family using content-only rules."""
+# A prompt this long is a long-context item whatever its closing question looks
+# like. On the training split the shortest long-context prompt is 10,042
+# characters and the longest prompt of every other family is 1,299, so this
+# threshold sits roughly six times clear of both. The closing-question pattern
+# alone missed ten items that ask "What is the garden west of?" instead of the
+# word order it expects.
+_LONG_CONTEXT_CHARS = 8_000
+
+# Prefixes that introduce a question, checked per message rather than against
+# the joined text.
+_ASK_PREFIXES = ("Question:", "Question.", "Q:", "Q.", "질문:", "문제:")
+_ASK_LINE = re.compile(r"(?:^|\n)(?:Question|Q|질문|문제)\s*[:.] ")
+
+# Word problems are recognised positively, so that content matching nothing at
+# all becomes UNKNOWN instead of being priced as a word problem. A quantity may
+# be spelled out ("three children"), and the question may sit in any message.
+_WORD_PROBLEM_ASK = re.compile(
+    r"\bHow (?:many|much|long|old|far|fast|often)\b|\bin total\b|"
+    r"\baltogether\b|\bwhat is the\b|\bcalculate\b|\bdetermine\b|"
+    r"\bfind\b|\bsolve\b|\bconvert\b|\bround(?:ed)? to\b",
+    re.IGNORECASE,
+)
+_QUANTITY = re.compile(
+    r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"twenty|thirty|forty|fifty|hundred|thousand|million|half|twice|double|"
+    r"each|every|per)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_word_problem(body: str, parts: Sequence[str]) -> bool:
+    asks = any(part.endswith("?") for part in parts) or bool(
+        _WORD_PROBLEM_ASK.search(body)
+    )
+    return asks and bool(_QUANTITY.search(body))
+
+
+def classify_main_type(
+    text: str, segments: Optional[Sequence[str]] = None
+) -> str:
+    """Return the prompt family using content-only rules.
+
+    `segments` carries the individual message contents when the episode came in
+    messages form. Rules that look at the start or the end of the input are
+    applied per message: a system turn prepended by the caller must not be able
+    to change the family, and neither must a trailing assistant turn.
+    """
 
     body = text.strip()
     tail = body[-300:]
+    parts = tuple(part.strip() for part in segments) if segments else (body,)
     if "def f(" in body and "assert" in body:
         return CODE_TRACE
     hangul = sum("가" <= character <= "힣" for character in body)
     if hangul / max(1, len(body)) > 0.15:
         return KOREAN_READING
-    if len(body) > 3_000 and _BABILONG_QUESTION.search(tail):
+    if len(body) >= _LONG_CONTEXT_CHARS or (
+        len(body) > 3_000 and _BABILONG_QUESTION.search(tail)
+    ):
         return LONG_CONTEXT
-    if body.startswith("Question:") and "\nA." in body and "\nB." in body:
+    if any(part.startswith(_ASK_PREFIXES) for part in parts) and (
+        "\nA." in body and "\nB." in body
+    ):
         return COMMONSENSE_MC
-    if re.search(r"\nQuestion: ", body) and _LOGIC_PUZZLE_BODY.search(body):
+    if _ASK_LINE.search(body) and _LOGIC_PUZZLE_BODY.search(body):
         return LOGIC_PUZZLE
     if _SYMBOLIC_MATH_MARKERS.search(body):
         return SYMBOLIC_MATH
     if _COMPETITION_MARKERS.search(body):
         return COMPETITION_MATH
-    return WORD_PROBLEM
+    if _looks_like_word_problem(body, parts):
+        return WORD_PROBLEM
+    return UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -168,6 +233,15 @@ class PromptFeatures:
     long_context: bool
     reasoning_marker_count: int
     main_type: str
+
+
+def _segments(episode: Episode) -> Tuple[str, ...]:
+    """Return the message contents, or the single prompt, at routing time."""
+
+    if episode.prompt is not None:
+        return (episode.prompt,)
+    assert episode.messages is not None
+    return tuple(message.content for message in episode.messages)
 
 
 def episode_text(episode: Episode) -> str:
@@ -199,7 +273,7 @@ def extract_features(episode: Episode) -> PromptFeatures:
         numeric_density=numbers / max(1, nonspace),
         long_context=characters >= 8_000,
         reasoning_marker_count=len(_REASONING_WORDS.findall(text)),
-        main_type=classify_main_type(text),
+        main_type=classify_main_type(text, _segments(episode)),
     )
 
 

@@ -20,13 +20,14 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import sys
 from decimal import Decimal, localcontext
 from pathlib import Path
 from statistics import quantiles
 
 from ossp_router import heuristic
-from ossp_router.heuristic import classify_main_type
+from ossp_router.heuristic import UNKNOWN, classify_main_type
 from ossp_router.protocol import load_bundled_policy
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +102,8 @@ def bucket_bounds(rows):
 
     lengths = {}
     for row in rows:
+        if row["type"] == UNKNOWN:
+            continue  # 값을 매길 수 없는 유형은 그룹을 만들지 않는다 (light 고정)
         lengths.setdefault(row["type"], []).append(row["chars"])
     bounds = {}
     for main_type, values in lengths.items():
@@ -113,6 +116,8 @@ def bucket_bounds(rows):
 
 
 def group_of(row, bounds):
+    if row["type"] not in bounds:
+        return None  # UNKNOWN. planner 도 group_key 가 None 이면 light 로 둔다.
     low, high = bounds[row["type"]]
     chars = row["chars"]
     return (row["type"], 0 if chars <= low else (1 if chars <= high else 2))
@@ -123,7 +128,10 @@ def calibrate(rows, bounds):
 
     members = {}
     for row in rows:
-        members.setdefault(group_of(row, bounds), []).append(row)
+        key = group_of(row, bounds)
+        if key is None:
+            continue
+        members.setdefault(key, []).append(row)
     table = {}
     with localcontext() as context:
         context.prec = 80
@@ -300,6 +308,29 @@ def stress_composition(rows, policy, results):
                 )
 
 
+def stress_unknown_share(rows, policy, results):
+    """미지 유형 비중 stress: 배치의 일부가 어느 규칙에도 안 걸리는 경우.
+
+    vNext 의 핵심 시나리오다. UNKNOWN 은 추정 기준선에서 빠지고 실제 예산 분모에는
+    들어가므로 실사용률이 내려가야 정상이다(안전한 방향). 가정하지 않고 잰다.
+    """
+
+    bounds = bucket_bounds(rows)
+    table = calibrate(rows, bounds)
+    order = upgrade_order(table)
+    for share, cut in ((10, 25), (30, 76), (50, 127)):
+        skewed = [
+            dict(row, type=UNKNOWN) if row["digest"][3] < cut else row
+            for row in rows
+        ]
+        label = f"unknown:{share}%"
+        for tier in TIERS:
+            outcome = evaluate(skewed, bounds, table, order, tier, policy)
+            results.setdefault(tier, []).append(
+                (outcome["r"], label, outcome["usage"])
+            )
+
+
 def stress_tail(rows, policy, results):
     """비용 상위 문항 과대표집 (heavy tail)."""
 
@@ -325,12 +356,20 @@ def stress_tail(rows, policy, results):
 def classifier_fingerprint():
     """분류 규칙이 바뀌면 값이 달라지는 지문."""
 
-    parts = [inspect.getsource(heuristic.classify_main_type)]
+    parts = [
+        inspect.getsource(heuristic.classify_main_type),
+        inspect.getsource(heuristic._looks_like_word_problem),
+    ]
+    # 이름 끝을 열거하는 대신 컴파일된 패턴을 전부 담는다. 규칙을 하나 더 추가했을 때
+    # 지문이 조용히 그대로 남는 일을 막는다.
     for name in dir(heuristic):
-        if name.startswith("_") and name.endswith(
-            ("MARKERS", "QUESTION", "BODY")
-        ):
-            parts.append(repr(getattr(heuristic, name)))
+        if not name.startswith("_"):
+            continue
+        value = getattr(heuristic, name)
+        if isinstance(value, re.Pattern):
+            parts.append(f"{name}={value.pattern}")
+    parts.append(f"_LONG_CONTEXT_CHARS={heuristic._LONG_CONTEXT_CHARS}")
+    parts.append(f"_ASK_PREFIXES={heuristic._ASK_PREFIXES}")
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -418,6 +457,7 @@ def main(argv) -> int:
     results: dict = {}
     stress_holdout(rows, policy, results)
     stress_composition(rows, policy, results)
+    stress_unknown_share(rows, policy, results)
     stress_tail(rows, policy, results)
 
     print(f"기준: 목표사용률 x max(r) < 1,  r = 실사용률 / 추정사용률")

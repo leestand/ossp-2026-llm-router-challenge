@@ -1001,3 +1001,29 @@ id `sha256:7127b9c88026011f019a5cfab057fd1999e7a94619ea26902e0204ce3f885807`.
 - 이 브랜치(`feat/type-based-routing`)의 `src/ossp_router/routing_tables.py`는 **변경 금지**.
 - think 예측 작업은 **별도 challenger 브랜치**에서만 한다(감사 권고: E-safe와 완전 분리).
 - challenger가 채택 기준을 하나라도 못 넘으면 **폐기하고 `rc-esafe-v1`을 제출**한다.
+
+---
+
+## 20. vNext 분류기 견고성 수정 (2026-08-19) — 폐기
+
+전문: `notes/VNEXT_CLASSIFIER.md`. 브랜치 `vnext/classifier-robustness`.
+
+수정 3건(① 접두사 취약성 `^`→`(?:^|\n)`·메시지 단위 `startswith`·`Q:`/`질문:` 변형,
+② 미매칭을 word-problem에 섞지 않고 UNKNOWN으로 분리해 light 고정·승격 불가,
+③ long-context 길이 OR 조건 `len >= 8000`)을 한 번에 적용하고 상수를 재생성했다.
+
+분류는 의도대로 작동했다: 재분류 11건, 정확도 99.43% → 99.94%, §17.1의 long-context 누출
+10건 전부 회수, EN system 접두 견고성 83.4% → 100.0%.
+
+**그러나 동시 극단값에서 fast가 예산의 142.5%에 도달해 폐기했다.** ③이 symbolic-math 1건을
+long-context로 옮기자 `symbolic-math L2`의 승격 순위가 #5 → #2로 올라갔고, RC에서는 예산이
+먼저 소진돼 닿지 않던 이 그룹을 fast가 두 번째로 사게 됐다. 이 그룹의 train 내부 max(r)은
+26.737 → 65.175다. **RC는 이 위험을 규칙으로 피한 것이 아니라 우연히 피하고 있다** —
+후속안으로 기록해 둔다(전문 §6).
+
+② 보정점은 **느슨안**(수량 + 묻는 형태)을 채택했다. 근거: 엄격안은 측정된 확실한 손실
+(train 문장제 11건의 승격 상실)로 측정 불가능한 이득을 사는 것이고, UNKNOWN의 핵심 안전
+성질(light 고정·승격 불가)은 양안이 동일하므로 느슨안이 지배적이다.
+
+스트레스는 40종으로 늘었다(구성비 왜곡이 UNKNOWN을 포함해 16→18, **미지 비중 stress 3종**
+신규). 제출 후보는 `rc-esafe-v1`(`ac5bd45`) 그대로다.

@@ -52,7 +52,8 @@ def mean_delta(rows):
 
 
 def instability(rows):
-    groups = sorted({group_of(r) for r in rows})
+    # UNKNOWN 은 group_of 가 None 을 돌려준다. 그룹이 없으므로 불안정성도 없다.
+    groups = sorted({key for key in (group_of(r) for r in rows) if key is not None})
     samples = {key: [] for key in groups}
     with localcontext() as context:
         context.prec = 80
