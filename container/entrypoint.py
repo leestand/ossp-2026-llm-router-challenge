@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from ossp_router.heuristic import main
+from ossp_router.our_router import main
 
 
 if __name__ == "__main__":
