@@ -23,11 +23,11 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .heuristic import episode_text, extract_features, write_submission_atomic
 from .protocol import (
@@ -133,6 +133,16 @@ class OurArtifact:
     policy_id: str
     policy_digest: str
     training_summary: Mapping[str, Any]
+    # 아이디어 ① 버킷 분류 헤드 (기존 log_cost_heads와 병존, cost_prediction_mode로 전환).
+    # 구버전 artifact(이 필드들이 없는 JSON)와 호환하기 위해 기본값을 둔다.
+    cost_prediction_mode: str = "ridge_regression"
+    cost_bucket_boundaries: Mapping[str, Tuple[float, ...]] = field(default_factory=dict)
+    cost_bucket_heads: Mapping[str, Tuple[LinearHead, ...]] = field(default_factory=dict)
+    cost_bucket_quantile: Mapping[str, float] = field(default_factory=dict)
+    # 아이디어 ② 순위학습 헤드 (pairwise ranking loss). Stage C에서 penalty 항의
+    # 정렬 기준으로만 쓰이고, 예산 총합 계산은 항상 log_cost_heads/버킷 절대값을
+    # 그대로 쓴다. 비어 있으면(기본값) 기존 동작과 완전히 동일.
+    rank_heads: Mapping[str, LinearHead] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -214,9 +224,16 @@ def _object(value: Any, label: str) -> Mapping[str, Any]:
     return value
 
 
-def _exact_keys(value: Mapping[str, Any], expected: Sequence[str], label: str) -> None:
+def _exact_keys(
+    value: Mapping[str, Any],
+    expected: Sequence[str],
+    label: str,
+    *,
+    optional: Sequence[str] = (),
+) -> None:
+    allowed = set(expected) | set(optional)
     missing = sorted(set(expected) - set(value))
-    extra = sorted(set(value) - set(expected))
+    extra = sorted(set(value) - allowed)
     if missing or extra:
         raise ProtocolError(f"{label} 필드 오류: 누락={missing}, 초과={extra}")
 
@@ -274,7 +291,9 @@ def parse_artifact(value: Any) -> OurArtifact:
         "tier_safety_ratios",
         "training_summary",
     )
-    _exact_keys(root, expected, "artifact")
+    bucket_fields = ("cost_bucket_boundaries", "cost_bucket_heads", "cost_bucket_quantile")
+    optional_fields = ("cost_prediction_mode", "rank_heads") + bucket_fields
+    _exact_keys(root, expected, "artifact", optional=optional_fields)
     if root["artifact_type"] != ARTIFACT_TYPE:
         raise ProtocolError("지원하지 않는 artifact_type입니다.")
     if (
@@ -324,6 +343,63 @@ def parse_artifact(value: Any) -> OurArtifact:
     ):
         raise ProtocolError("artifact.policy_sha256가 올바르지 않습니다.")
     training_summary = _object(root["training_summary"], "artifact.training_summary")
+
+    cost_prediction_mode = root.get("cost_prediction_mode", "ridge_regression")
+    if cost_prediction_mode not in ("ridge_regression", "bucket_classification"):
+        raise ProtocolError("artifact.cost_prediction_mode가 올바르지 않습니다.")
+    present_bucket_fields = [name for name in bucket_fields if name in root]
+    if present_bucket_fields and len(present_bucket_fields) != len(bucket_fields):
+        raise ProtocolError("artifact의 버킷 분류 필드는 셋이 함께 있어야 합니다.")
+    cost_bucket_boundaries: Dict[str, Tuple[float, ...]] = {}
+    cost_bucket_heads: Dict[str, Tuple[LinearHead, ...]] = {}
+    cost_bucket_quantile: Dict[str, float] = {}
+    if present_bucket_fields:
+        boundaries_raw = _object(root["cost_bucket_boundaries"], "artifact.cost_bucket_boundaries")
+        heads_raw = _object(root["cost_bucket_heads"], "artifact.cost_bucket_heads")
+        quantile_raw = _object(root["cost_bucket_quantile"], "artifact.cost_bucket_quantile")
+        if (
+            set(boundaries_raw) != set(MODEL_IDS)
+            or set(heads_raw) != set(MODEL_IDS)
+            or set(quantile_raw) != set(MODEL_IDS)
+        ):
+            raise ProtocolError("artifact 버킷 분류 필드의 모델 집합이 올바르지 않습니다.")
+        for model_id in MODEL_IDS:
+            boundary_list = boundaries_raw[model_id]
+            if not isinstance(boundary_list, list) or len(boundary_list) < 1:
+                raise ProtocolError(f"cost_bucket_boundaries.{model_id}가 올바르지 않습니다.")
+            boundaries = tuple(
+                _number(item, f"cost_bucket_boundaries.{model_id}[{index}]")
+                for index, item in enumerate(boundary_list)
+            )
+            n_buckets = len(boundaries) + 1
+            head_list = heads_raw[model_id]
+            if not isinstance(head_list, list) or len(head_list) != n_buckets:
+                raise ProtocolError(f"cost_bucket_heads.{model_id}의 버킷 수가 경계값과 다릅니다.")
+            cost_bucket_boundaries[model_id] = boundaries
+            cost_bucket_heads[model_id] = tuple(
+                _head(item, length, f"cost_bucket_heads.{model_id}[{index}]")
+                for index, item in enumerate(head_list)
+            )
+            cost_bucket_quantile[model_id] = _number(
+                quantile_raw[model_id], f"cost_bucket_quantile.{model_id}"
+            )
+        if any(not 0 < value < 1 for value in cost_bucket_quantile.values()):
+            raise ProtocolError("cost_bucket_quantile은 0과 1 사이여야 합니다.")
+    if cost_prediction_mode == "bucket_classification" and not cost_bucket_boundaries:
+        raise ProtocolError(
+            "cost_prediction_mode가 bucket_classification인데 버킷 분류 필드가 없습니다."
+        )
+
+    rank_heads: Dict[str, LinearHead] = {}
+    if "rank_heads" in root:
+        rank_raw = _object(root["rank_heads"], "artifact.rank_heads")
+        if set(rank_raw) != set(MODEL_IDS):
+            raise ProtocolError("artifact.rank_heads의 모델 집합이 올바르지 않습니다.")
+        rank_heads = {
+            model_id: _head(rank_raw[model_id], length, f"rank_heads.{model_id}")
+            for model_id in MODEL_IDS
+        }
+
     return OurArtifact(
         hash_bins=hash_bins,
         feature_mean=mean,
@@ -340,6 +416,11 @@ def parse_artifact(value: Any) -> OurArtifact:
         policy_id=policy_id,
         policy_digest=policy_digest,
         training_summary=dict(training_summary),
+        cost_prediction_mode=cost_prediction_mode,
+        cost_bucket_boundaries=cost_bucket_boundaries,
+        cost_bucket_heads=cost_bucket_heads,
+        cost_bucket_quantile=cost_bucket_quantile,
+        rank_heads=rank_heads,
     )
 
 
@@ -368,8 +449,47 @@ def _linear(head: LinearHead, values: Sequence[float]) -> float:
     )
 
 
+def _softmax(scores: Sequence[float]) -> Tuple[float, ...]:
+    top = max(scores)
+    exponentials = [math.exp(score - top) for score in scores]
+    total = math.fsum(exponentials)
+    return tuple(value / total for value in exponentials)
+
+
+def _bucket_representative_log_cost(index: int, boundaries: Sequence[float]) -> float:
+    """버킷 index의 대표 log-cost. 상한 경계를 쓰되, 최상위(폭주) 버킷은 경계가
+    없으므로 마지막 두 경계 간격만큼 한 번 더 외삽한다(과소추정 방지)."""
+    if index < len(boundaries):
+        return boundaries[index]
+    if len(boundaries) >= 2:
+        return boundaries[-1] + (boundaries[-1] - boundaries[-2])
+    return boundaries[-1]
+
+
+def _bucket_quantile_log_cost(
+    standardized: Sequence[float],
+    boundaries: Sequence[float],
+    heads: Sequence[LinearHead],
+    quantile: float,
+) -> float:
+    """버킷별 선형 head 점수에 softmax를 적용해 확률분포를 얻고, 누적확률이
+    quantile에 처음 도달하는 버킷의 대표값을 문항별 비용 분위수로 사용한다
+    (이산분포의 CDF 역함수와 동일한 원리)."""
+    logits = [_linear(head, standardized) for head in heads]
+    probabilities = _softmax(logits)
+    cumulative = 0.0
+    for index, probability in enumerate(probabilities):
+        cumulative += probability
+        if cumulative >= quantile:
+            return _bucket_representative_log_cost(index, boundaries)
+    return _bucket_representative_log_cost(len(probabilities) - 1, boundaries)
+
+
 def predict_episode(
-    episode: Episode, artifact: OurArtifact
+    episode: Episode,
+    artifact: OurArtifact,
+    *,
+    cost_prediction_mode: Optional[str] = None,
 ) -> Tuple[Mapping[str, float], Mapping[str, float]]:
     raw = raw_feature_vector(episode, artifact.hash_bins)
     standardized = tuple(
@@ -380,18 +500,61 @@ def predict_episode(
         model_id: min(1.0, max(0.0, _linear(artifact.score_heads[model_id], standardized)))
         for model_id in MODEL_IDS
     }
-    # log_cost_heads의 intercept에는 학습 단계에서 이미 분위수 보정치(Stage B+)가
-    # 가산되어 있음 -- 런타임은 그대로 exp()만 적용
-    costs = {
-        model_id: math.exp(
-            min(50.0, max(-50.0, _linear(artifact.log_cost_heads[model_id], standardized)))
-        )
-        for model_id in MODEL_IDS
-    }
+    mode = cost_prediction_mode if cost_prediction_mode is not None else artifact.cost_prediction_mode
+    if mode == "bucket_classification":
+        if not artifact.cost_bucket_boundaries:
+            raise ProtocolError("artifact에 버킷 분류 데이터가 없어 bucket_classification을 쓸 수 없습니다.")
+        costs = {
+            model_id: math.exp(
+                min(
+                    50.0,
+                    max(
+                        -50.0,
+                        _bucket_quantile_log_cost(
+                            standardized,
+                            artifact.cost_bucket_boundaries[model_id],
+                            artifact.cost_bucket_heads[model_id],
+                            artifact.cost_bucket_quantile[model_id],
+                        ),
+                    ),
+                )
+            )
+            for model_id in MODEL_IDS
+        }
+    else:
+        # log_cost_heads의 intercept에는 학습 단계에서 이미 분위수 보정치(Stage B+)가
+        # 가산되어 있음 -- 런타임은 그대로 exp()만 적용
+        costs = {
+            model_id: math.exp(
+                min(50.0, max(-50.0, _linear(artifact.log_cost_heads[model_id], standardized)))
+            )
+            for model_id in MODEL_IDS
+        }
     light = costs[MODEL_IDS[0]]
     costs[MODEL_IDS[1]] = max(costs[MODEL_IDS[1]], light * (1.0 + 1e-12))
     costs[MODEL_IDS[2]] = max(costs[MODEL_IDS[2]], costs[MODEL_IDS[1]] * (1.0 + 1e-12))
     return scores, costs
+
+
+def predict_rank_scores(episode: Episode, artifact: OurArtifact) -> Mapping[str, float]:
+    """아이디어 ② 순위학습 점수. 학습 단계에서 각 모델의 head를 그 모델의
+    실제 log-cost 분포(평균/표준편차)에 아핀 보정해뒀으므로, 여기서도
+    log_cost_heads와 동일하게 exp()를 적용해야 light/ax31/think 세 모델의
+    점수가 서로 비교 가능한(costs와 같은 절대 단위) 스케일이 된다. 보정은
+    단조변환이라 pairwise 학습이 준 순서 자체는 그대로 보존된다."""
+    if not artifact.rank_heads:
+        raise ProtocolError("artifact에 순위학습 head가 없어 predict_rank_scores를 쓸 수 없습니다.")
+    raw = raw_feature_vector(episode, artifact.hash_bins)
+    standardized = tuple(
+        (value - mean) / scale
+        for value, mean, scale in zip(raw, artifact.feature_mean, artifact.feature_scale)
+    )
+    return {
+        model_id: math.exp(
+            min(50.0, max(-50.0, _linear(artifact.rank_heads[model_id], standardized)))
+        )
+        for model_id in MODEL_IDS
+    }
 
 
 # --- Stage C: 배치 Lagrangian 선택 (hash_regex와 동일 로직, 독립 구현) --------
@@ -402,20 +565,28 @@ def select_models(
     *,
     budget_multiplier: float,
     safety_ratio: float,
+    predicted_rank_scores: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> Tuple[Tuple[str, ...], float]:
+    """아이디어 ② 순위학습: predicted_rank_scores를 주면 문항별 모델 선택
+    기준(penalty 항)만 순위 점수로 바꾸고, 예산 총합/cap 계산은 항상
+    predicted_costs(절대값 예측)를 그대로 쓴다 -- 생략 시 기존 동작과 완전히
+    동일(순위 항목도 costs를 그대로 사용)."""
     if len(predicted_scores) != len(predicted_costs) or not predicted_scores:
         raise ValueError("예측 score와 cost는 같은 길이의 비어 있지 않은 배열이어야 합니다.")
+    if predicted_rank_scores is not None and len(predicted_rank_scores) != len(predicted_scores):
+        raise ValueError("predicted_rank_scores는 predicted_scores와 길이가 같아야 합니다.")
     light_total = math.fsum(row[MODEL_IDS[0]] for row in predicted_costs)
     effective_ratio = max(1.0, budget_multiplier * safety_ratio)
     cap = light_total * effective_ratio
+    ranking_rows = predicted_rank_scores if predicted_rank_scores is not None else predicted_costs
 
     def choose(penalty: float) -> Tuple[Tuple[str, ...], float]:
         selected = []
-        for scores, costs in zip(predicted_scores, predicted_costs):
+        for scores, costs, rank_scores in zip(predicted_scores, predicted_costs, ranking_rows):
             model_id = max(
                 MODEL_IDS,
                 key=lambda candidate: (
-                    scores[candidate] - penalty * costs[candidate] / light_total,
+                    scores[candidate] - penalty * rank_scores[candidate] / light_total,
                     -MODEL_IDS.index(candidate),
                 ),
             )
@@ -571,6 +742,8 @@ def make_submission(
     tier: str,
     *,
     symbolic_think_shrink_factor: float = SYMBOLIC_THINK_SUBBUDGET_SHRINK,
+    cost_prediction_mode: Optional[str] = None,
+    use_rank_scores: Optional[bool] = None,
 ) -> RoutingPlan:
     if inputs.schema_version != policy.schema_version:
         raise ProtocolError("입력과 정책의 schema_version이 일치하지 않습니다.")
@@ -580,14 +753,26 @@ def make_submission(
         raise ProtocolError("artifact와 정책의 policy_id가 다릅니다.")
     if artifact.policy_digest != policy_sha256(policy):
         raise ProtocolError("artifact와 현재 정책의 SHA-256이 다릅니다.")
-    predictions = [predict_episode(episode, artifact) for episode in inputs.episodes]
+    predictions = [
+        predict_episode(episode, artifact, cost_prediction_mode=cost_prediction_mode)
+        for episode in inputs.episodes
+    ]
     scores = [item[0] for item in predictions]
     costs = [item[1] for item in predictions]
+    # 아이디어 ② 순위학습: 명시적으로 지정하지 않으면 artifact에 rank_heads가
+    # 있는지로 자동 판단한다 (cost_prediction_mode와 동일한 패턴) -- 그래야
+    # 컨테이너/CLI처럼 이 인자를 넘기지 않는 호출부에서도 채택된 artifact의
+    # 순위학습 head가 실제로 쓰인다.
+    resolved_use_rank_scores = use_rank_scores if use_rank_scores is not None else bool(artifact.rank_heads)
+    rank_scores = None
+    if resolved_use_rank_scores:
+        rank_scores = [predict_rank_scores(episode, artifact) for episode in inputs.episodes]
     safety = artifact.tier_safety_ratios[tier]
     selected, ratio = select_models(
         scores, costs,
         budget_multiplier=float(policy.tiers[tier].budget_multiplier),
         safety_ratio=safety,
+        predicted_rank_scores=rank_scores,
     )
     fill_safety = None
     if tier == "premium":

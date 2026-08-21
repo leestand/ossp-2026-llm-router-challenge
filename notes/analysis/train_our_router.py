@@ -156,6 +156,149 @@ def _predict_ridge(matrix, mean, scale, intercept, coefficients):
     return (matrix - mean) / scale @ coefficients + intercept
 
 
+def _fit_ridge_no_standardize(standardized: Any, targets: Any, alpha: float) -> Tuple[Any, Any]:
+    """_fit_ridge와 동일한 정규방정식이지만 표준화를 다시 하지 않는다 -- 버킷
+    분류 head를 메인 회귀와 정확히 같은 feature_mean/feature_scale로 학습해,
+    predict_episode()가 한 번 표준화한 값을 두 head 모두에 그대로 재사용할 수
+    있게 한다."""
+    _require_numpy()
+    intercept = targets.mean(axis=0)
+    centered = targets - intercept
+    rows, columns = standardized.shape
+    if rows <= columns:
+        system = standardized @ standardized.T + alpha * np.eye(rows)
+        coefficients = standardized.T @ np.linalg.solve(system, centered)
+    else:
+        system = standardized.T @ standardized + alpha * np.eye(columns)
+        coefficients = np.linalg.solve(system, standardized.T @ centered)
+    return intercept, coefficients
+
+
+def _fit_cost_buckets(
+    standardized: Any,
+    log_costs: Any,
+    *,
+    n_buckets: int,
+    alpha: float,
+) -> Tuple[Tuple[float, ...], List[Any]]:
+    """아이디어 ①: 로그 비용을 등빈도 버킷으로 나누고, 버킷 원-핫을 릿지로
+    회귀해 (버킷 수)개의 선형 head를 얻는다. 런타임은 head 점수에 softmax를
+    적용해 확률분포를 만들고, 누적확률로 문항별 비용 분위수를 계산한다."""
+    _require_numpy()
+    quantiles = np.linspace(0.0, 1.0, n_buckets + 1)[1:-1]
+    boundaries = np.quantile(log_costs, quantiles)
+    labels = np.searchsorted(boundaries, log_costs, side="right")
+    one_hot = np.zeros((len(log_costs), n_buckets), dtype=np.float64)
+    one_hot[np.arange(len(log_costs)), labels] = 1.0
+    intercept, coefficients = _fit_ridge_no_standardize(standardized, one_hot, alpha)
+    heads = [
+        our_router.LinearHead(
+            intercept=float(intercept[index]),
+            coefficients=tuple(float(v) for v in coefficients[:, index]),
+        )
+        for index in range(n_buckets)
+    ]
+    return tuple(float(b) for b in boundaries), heads
+
+
+def _bucket_prediction_rows(
+    standardized_matrix: Any,
+    bucket_boundaries: Mapping[str, Sequence[float]],
+    bucket_heads: Mapping[str, Sequence[Any]],
+    bucket_quantile: Mapping[str, float],
+) -> List[Mapping[str, float]]:
+    """버킷 분류 head로 문항별 예측 비용을 계산 (our_router.predict_episode의
+    버킷 경로와 동일한 수식) -- bootstrap 안전계수 탐색을 버킷 모드 전용으로
+    다시 보정할 때, 릿지 예측이 아니라 이 값을 pred_costs로 써야 스케일
+    미스매치가 생기지 않는다."""
+    _require_numpy()
+    rows: List[Mapping[str, float]] = []
+    for i in range(standardized_matrix.shape[0]):
+        standardized_row = standardized_matrix[i]
+        cost_row: Dict[str, float] = {}
+        for model_id in MODEL_IDS:
+            log_cost = our_router._bucket_quantile_log_cost(
+                standardized_row,
+                bucket_boundaries[model_id],
+                bucket_heads[model_id],
+                bucket_quantile[model_id],
+            )
+            cost_row[model_id] = math.exp(min(50.0, max(-50.0, log_cost)))
+        light = cost_row[MODEL_IDS[0]]
+        cost_row[MODEL_IDS[1]] = max(cost_row[MODEL_IDS[1]], light * (1.0 + 1e-12))
+        cost_row[MODEL_IDS[2]] = max(cost_row[MODEL_IDS[2]], cost_row[MODEL_IDS[1]] * (1.0 + 1e-12))
+        rows.append(cost_row)
+    return rows
+
+
+def _fit_pairwise_rank_head(
+    standardized: Any,
+    log_costs: Any,
+    *,
+    pairs_per_episode: int,
+    l2: float,
+    iterations: int,
+    learning_rate: float,
+    seed: int,
+) -> Any:
+    """아이디어 ②: 절대값이 아니라 상대 순서만 맞추는 pairwise 순위 head.
+    문항 i,j를 무작위로 짝지어 특징 차 (x_i - x_j)를 "비용이 더 큰 쪽이 항상
+    양의 방향"이 되도록 부호를 맞춘 뒤, target=1의 로지스틱 회귀(RankNet과
+    동일한 pairwise logistic loss)를 경사하강으로 푼다. intercept는 상대
+    비교에서 의미가 없어 0으로 고정."""
+    _require_numpy()
+    n, d = standardized.shape
+    rng = np.random.default_rng(seed)
+    n_pairs = max(1, n * pairs_per_episode)
+    idx_i = rng.integers(0, n, size=n_pairs)
+    idx_j = rng.integers(0, n, size=n_pairs)
+    diff_y = log_costs[idx_i] - log_costs[idx_j]
+    keep = diff_y != 0
+    idx_i, idx_j, diff_y = idx_i[keep], idx_j[keep], diff_y[keep]
+    diff_x = standardized[idx_i] - standardized[idx_j]
+    sign = np.sign(diff_y)
+    diff_x = diff_x * sign[:, None]  # i가 항상 "더 비쌈" 방향이 되도록 정렬 (target=1 고정)
+
+    weights = np.zeros(d, dtype=np.float64)
+    m = len(diff_x)
+    for _ in range(iterations):
+        z = diff_x @ weights
+        p = 1.0 / (1.0 + np.exp(-np.clip(z, -30.0, 30.0)))
+        grad = diff_x.T @ (p - 1.0) / max(1, m) + l2 * weights
+        weights -= learning_rate * grad
+
+    # 모델별로 완전히 독립적인 스케일로 수렴하면 select_models가 light/ax31/
+    # think를 서로 비교할 수 없다 (기존 costs는 전부 같은 credits 단위지만,
+    # 순위 점수는 원래 pairwise 손실만으로는 임의 스케일이다). 실제 log-cost
+    # 분포의 평균/표준편차에 아핀 보정해 다른 모델과 비교 가능하게 만든다 --
+    # 순서(ranking)는 단조변환이라 그대로 보존되고, 절대 크기만 맞춰진다.
+    raw = standardized @ weights
+    raw_std = float(raw.std())
+    target_std = float(log_costs.std())
+    scale = target_std / raw_std if raw_std > 1e-12 else 0.0
+    shift = float(log_costs.mean()) - scale * float(raw.mean())
+    calibrated_weights = weights * scale
+    return our_router.LinearHead(intercept=shift, coefficients=tuple(float(v) for v in calibrated_weights))
+
+
+def _rank_prediction_rows(
+    standardized_matrix: Any, rank_heads: Mapping[str, Any]
+) -> List[Mapping[str, float]]:
+    _require_numpy()
+    rows: List[Mapping[str, float]] = []
+    for i in range(standardized_matrix.shape[0]):
+        standardized_row = standardized_matrix[i]
+        rows.append(
+            {
+                model_id: math.exp(
+                    min(50.0, max(-50.0, our_router._linear(rank_heads[model_id], standardized_row)))
+                )
+                for model_id in MODEL_IDS
+            }
+        )
+    return rows
+
+
 def _oof_predictions(matrix, targets, *, folds: int, alpha: float):
     _require_numpy()
     rows = matrix.shape[0]
@@ -257,6 +400,7 @@ def _bootstrap_ratio_distribution(
     safety_ratio: float,
     n_bootstrap: int,
     rng: random.Random,
+    rank_scores: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> List[float]:
     n = len(scores)
     indices = list(range(n))
@@ -268,6 +412,9 @@ def _bootstrap_ratio_distribution(
             [costs[i] for i in sample],
             budget_multiplier=budget_multiplier,
             safety_ratio=safety_ratio,
+            predicted_rank_scores=(
+                [rank_scores[i] for i in sample] if rank_scores is not None else None
+            ),
         )
         ratios.append(ratio)
     return ratios
@@ -286,6 +433,7 @@ def _find_bootstrap_safety_ratio(
     progress_label: str = "",
     grid_low: Optional[float] = None,
     grid_high: Optional[float] = None,
+    rank_scores: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> float:
     minimum = 1.0 / budget_multiplier
     threshold = target_fraction * budget_multiplier
@@ -301,6 +449,7 @@ def _find_bootstrap_safety_ratio(
             safety_ratio=candidate,
             n_bootstrap=n_bootstrap,
             rng=rng,
+            rank_scores=rank_scores,
         )
         value = _percentile(dist, pct)
         if progress_label:
@@ -349,6 +498,11 @@ def _head_dict(intercept: float, coefficients) -> Mapping[str, Any]:
 def _artifact_dict(
     *, hash_bins, policy, mean, scale, intercept, coefficients,
     cost_offsets: Mapping[str, float], safety_ratios, training_summary,
+    cost_prediction_mode: str,
+    cost_bucket_boundaries: Mapping[str, Sequence[float]],
+    cost_bucket_heads: Mapping[str, Sequence[Any]],
+    cost_bucket_quantile: Mapping[str, float],
+    rank_heads: Optional[Mapping[str, Any]] = None,
 ) -> Mapping[str, Any]:
     model_count = len(MODEL_IDS)
     score_heads = {
@@ -362,7 +516,7 @@ def _artifact_dict(
         log_cost_heads[model_id] = _head_dict(
             intercept[col] + cost_offsets[model_id], coefficients[:, col]
         )
-    return {
+    result = {
         "artifact_type": our_router.ARTIFACT_TYPE,
         "schema_version": 1,
         "feature_version": our_router.FEATURE_VERSION,
@@ -378,7 +532,25 @@ def _artifact_dict(
         "log_cost_heads": log_cost_heads,
         "tier_safety_ratios": {tier: float(safety_ratios[tier]) for tier in TIERS},
         "training_summary": dict(training_summary),
+        "cost_prediction_mode": cost_prediction_mode,
+        "cost_bucket_boundaries": {
+            model_id: [float(v) for v in cost_bucket_boundaries[model_id]]
+            for model_id in MODEL_IDS
+        },
+        "cost_bucket_heads": {
+            model_id: [_head_dict(h.intercept, h.coefficients) for h in cost_bucket_heads[model_id]]
+            for model_id in MODEL_IDS
+        },
+        "cost_bucket_quantile": {
+            model_id: float(cost_bucket_quantile[model_id]) for model_id in MODEL_IDS
+        },
     }
+    if rank_heads:
+        result["rank_heads"] = {
+            model_id: _head_dict(rank_heads[model_id].intercept, rank_heads[model_id].coefficients)
+            for model_id in MODEL_IDS
+        }
+    return result
 
 
 def _write_json_atomic(path: Path, value: Mapping[str, Any]) -> None:
@@ -416,6 +588,14 @@ def train(
     validation_input_path: Optional[Path] = None,
     validation_outcomes_path: Optional[Path] = None,
     fast_bootstrap_search_override: Optional[Mapping[str, float]] = None,
+    cost_buckets: int = 10,
+    cost_prediction_mode: str = "ridge_regression",
+    cost_bucket_quantile: Optional[Mapping[str, float]] = None,
+    use_rank_scores: bool = False,
+    rank_pairs_per_episode: int = 20,
+    rank_l2: float = 1e-3,
+    rank_iterations: int = 200,
+    rank_learning_rate: float = 0.5,
 ) -> Mapping[str, Any]:
     _require_numpy()
     train_start = time.time()
@@ -447,6 +627,49 @@ def train(
     mean, scale, intercept, coefficients = _fit_ridge(matrix, targets, alpha)
     print(f"[진행] 최종 ridge 재적합 완료 (경과 {time.time() - train_start:.1f}s)", flush=True)
 
+    # 아이디어 ① 버킷 분류 head -- 기존 릿지 log-cost head는 제거하지 않고 병존.
+    # 메인 회귀와 동일한 feature_mean/feature_scale로 표준화해야 predict_episode()가
+    # 한 번의 표준화 결과를 두 head 모두에 그대로 재사용할 수 있다.
+    standardized_matrix = (matrix - mean) / scale
+    resolved_bucket_quantile = dict(QUANTILE_TAU)
+    if cost_bucket_quantile:
+        resolved_bucket_quantile.update(cost_bucket_quantile)
+    bucket_boundaries: Dict[str, Tuple[float, ...]] = {}
+    bucket_heads: Dict[str, List[Any]] = {}
+    model_count = len(MODEL_IDS)
+    for index, model_id in enumerate(MODEL_IDS):
+        log_cost_column = model_count + index
+        boundaries, heads = _fit_cost_buckets(
+            standardized_matrix, targets[:, log_cost_column],
+            n_buckets=cost_buckets, alpha=alpha,
+        )
+        bucket_boundaries[model_id] = boundaries
+        bucket_heads[model_id] = heads
+    print(
+        f"[진행] 버킷 분류 head 학습 완료 (cost_buckets={cost_buckets}, "
+        f"cost_prediction_mode={cost_prediction_mode}, 경과 {time.time() - train_start:.1f}s)",
+        flush=True,
+    )
+
+    # 아이디어 ② 순위학습 head -- 절대 비용 예측(릿지/버킷)은 그대로 두고,
+    # Stage C의 penalty 항(누구를 먼저 업그레이드할지 정렬 기준)만 이 head로
+    # 바꾼다. 예산 총합/cap 계산은 항상 절대 비용 예측을 그대로 쓴다.
+    rank_heads: Dict[str, Any] = {}
+    if use_rank_scores:
+        for index, model_id in enumerate(MODEL_IDS):
+            log_cost_column = model_count + index
+            rank_heads[model_id] = _fit_pairwise_rank_head(
+                standardized_matrix, targets[:, log_cost_column],
+                pairs_per_episode=rank_pairs_per_episode, l2=rank_l2,
+                iterations=rank_iterations, learning_rate=rank_learning_rate,
+                seed=seed,
+            )
+        print(
+            f"[진행] 순위학습 head 학습 완료 (pairs_per_episode={rank_pairs_per_episode}, "
+            f"경과 {time.time() - train_start:.1f}s)",
+            flush=True,
+        )
+
     # bootstrap 안전마진: 예측치만 사용 (outcomes 미사용, 배포 조건과 동일)
     fitted_predictions = _predict_ridge(matrix, mean, scale, intercept, coefficients)
     # log-cost 열에 분위수 보정 반영한 뒤 score/cost 딕셔너리로 변환
@@ -455,6 +678,31 @@ def train(
     for index, model_id in enumerate(MODEL_IDS):
         adjusted[:, model_count + index] += cost_offsets[model_id]
     pred_scores, pred_costs = _prediction_rows(adjusted)
+
+    if cost_prediction_mode == "bucket_classification":
+        # 이전 실패 원인(스케일 미스매치) 재발 방지: 안전계수를 릿지 비용이
+        # 아니라 실제 런타임이 쓸 버킷 비용 예측으로 보정한다. 예측 score는
+        # 그대로 릿지 head를 쓴다 (아이디어 ①은 비용 예측에만 적용).
+        pred_costs = _bucket_prediction_rows(
+            standardized_matrix, bucket_boundaries, bucket_heads, resolved_bucket_quantile
+        )
+        print(
+            f"[진행] bootstrap 안전계수 탐색용 pred_costs를 버킷 분류 예측으로 교체 "
+            f"(경과 {time.time() - train_start:.1f}s)",
+            flush=True,
+        )
+
+    rank_scores_for_bootstrap = None
+    if use_rank_scores:
+        # 안전계수도 이 방식 전용으로 새로 탐색해야 한다 -- 실제 런타임이
+        # penalty 항 정렬에 순위점수를 쓰므로, bootstrap도 같은 기준으로
+        # select_models를 호출해야 스케일 미스매치가 생기지 않는다.
+        rank_scores_for_bootstrap = _rank_prediction_rows(standardized_matrix, rank_heads)
+        print(
+            f"[진행] bootstrap 안전계수 탐색에 순위학습 점수 반영 "
+            f"(경과 {time.time() - train_start:.1f}s)",
+            flush=True,
+        )
 
     safety_ratios: Dict[str, float] = {}
     for tier in TIERS:
@@ -483,6 +731,7 @@ def train(
                 progress_label=tier,
                 grid_low=override["grid_low"],
                 grid_high=override["grid_high"],
+                rank_scores=rank_scores_for_bootstrap,
             )
             print(
                 f"[진행] [{tier}] 안전계수 확정(실험): {safety_ratios[tier]:.4f} "
@@ -520,6 +769,7 @@ def train(
             grid_size=safety_grid_size,
             rng=rng,
             progress_label=tier,
+            rank_scores=rank_scores_for_bootstrap,
         )
         print(
             f"[진행] [{tier}] 안전계수 확정: {safety_ratios[tier]:.4f} "
@@ -541,6 +791,11 @@ def train(
         "fast_bootstrap_search_override": (
             dict(fast_bootstrap_search_override) if fast_bootstrap_search_override is not None else None
         ),
+        "cost_buckets": cost_buckets,
+        "cost_prediction_mode": cost_prediction_mode,
+        "cost_bucket_quantile": resolved_bucket_quantile,
+        "use_rank_scores": use_rank_scores,
+        "rank_pairs_per_episode": rank_pairs_per_episode if use_rank_scores else None,
         "input_sha256": _file_sha256(input_path),
         "outcomes_sha256": _file_sha256(outcomes_path),
     }
@@ -550,13 +805,18 @@ def train(
         intercept=intercept, coefficients=coefficients,
         cost_offsets=cost_offsets, safety_ratios=safety_ratios,
         training_summary=training_summary,
+        cost_prediction_mode=cost_prediction_mode,
+        cost_bucket_boundaries=bucket_boundaries,
+        cost_bucket_heads=bucket_heads,
+        rank_heads=rank_heads if use_rank_scores else None,
+        cost_bucket_quantile=resolved_bucket_quantile,
     )
     artifact = our_router.parse_artifact(artifact_value)
     print(f"[진행] artifact 구성 완료, Train self-check 시작 (경과 {time.time() - train_start:.1f}s)", flush=True)
 
     # Train self-check (참고용, 안전계수 선택엔 미사용)
     train_submissions = [
-        our_router.make_submission(inputs, policy, artifact, tier).submission
+        our_router.make_submission(inputs, policy, artifact, tier, use_rank_scores=use_rank_scores).submission
         for tier in TIERS
     ]
     train_report = score_submissions(
@@ -578,7 +838,7 @@ def train(
         val_inputs = load_input(validation_input_path)
         val_outcomes = load_outcomes(validation_outcomes_path)
         val_submissions = [
-            our_router.make_submission(val_inputs, policy, artifact, tier).submission
+            our_router.make_submission(val_inputs, policy, artifact, tier, use_rank_scores=use_rank_scores).submission
             for tier in TIERS
         ]
         val_report = score_submissions(
@@ -646,6 +906,29 @@ def _parser() -> argparse.ArgumentParser:
         "--fast-search-n-bootstrap", type=int, default=None,
         help="실험용: fast tier 전용 n_bootstrap (미지정 시 --n-bootstrap 사용)",
     )
+    parser.add_argument(
+        "--cost-buckets", type=int, default=10, choices=(5, 8, 10),
+        help="아이디어 ① 버킷 분류의 버킷 수 (기본 10)",
+    )
+    parser.add_argument(
+        "--cost-prediction-mode", choices=("ridge_regression", "bucket_classification"),
+        default="ridge_regression",
+        help="artifact에 기록할 기본 비용 예측 방식 (기존 릿지 회귀 head는 항상 병존 생성됨)",
+    )
+    parser.add_argument(
+        "--cost-bucket-quantile", type=float, default=None,
+        help="버킷 분류 분위수 수준을 모델 전체에 동일하게 덮어씀 (미지정 시 기존 tau: "
+             "light=0.55/ax31=0.60/think=0.65 그대로 사용)",
+    )
+    parser.add_argument(
+        "--use-rank-scores", action="store_true",
+        help="아이디어 ② 순위학습 head를 학습하고 Stage C 선택 기준으로 사용 (절대 비용 예측은 "
+             "기존 릿지 회귀 그대로 유지, 안전계수도 이 방식 전용으로 새로 탐색됨)",
+    )
+    parser.add_argument("--rank-pairs-per-episode", type=int, default=20)
+    parser.add_argument("--rank-l2", type=float, default=1e-3)
+    parser.add_argument("--rank-iterations", type=int, default=200)
+    parser.add_argument("--rank-learning-rate", type=float, default=0.5)
     return parser
 
 
@@ -667,6 +950,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "grid_size": args.fast_search_grid_size if args.fast_search_grid_size is not None else args.safety_grid_size,
             "n_bootstrap": args.fast_search_n_bootstrap if args.fast_search_n_bootstrap is not None else args.n_bootstrap,
         }
+    cost_bucket_quantile = None
+    if args.cost_bucket_quantile is not None:
+        cost_bucket_quantile = {model_id: args.cost_bucket_quantile for model_id in MODEL_IDS}
     try:
         policy = load_policy(args.policy) if args.policy else load_bundled_policy()
         report = train(
@@ -686,6 +972,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             validation_input_path=args.validation_input,
             validation_outcomes_path=args.validation_outcomes,
             fast_bootstrap_search_override=fast_bootstrap_search_override,
+            cost_buckets=args.cost_buckets,
+            cost_prediction_mode=args.cost_prediction_mode,
+            cost_bucket_quantile=cost_bucket_quantile,
+            use_rank_scores=args.use_rank_scores,
+            rank_pairs_per_episode=args.rank_pairs_per_episode,
+            rank_l2=args.rank_l2,
+            rank_iterations=args.rank_iterations,
+            rank_learning_rate=args.rank_learning_rate,
         )
     except (OSError, ProtocolError, RuntimeError, ValueError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
