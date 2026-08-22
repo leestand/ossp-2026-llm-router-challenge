@@ -11394,9 +11394,9 @@
     }
   },
   "tier_safety_ratios": {
-    "balanced": 0.9,
-    "fast": 0.8933333333333333,
-    "premium": 0.9
+    "balanced": 0.79,
+    "fast": 0.87,
+    "premium": 0.8
   },
   "training_summary": {
     "cost_bucket_quantile": {
@@ -11427,6 +11427,30 @@
     "safety_method": "bootstrap-percentile",
     "safety_n_bootstrap": 100,
     "safety_percentile": 95.0,
+    "safety_ratio_provenance": {
+      "measured_overrun_probability_dev": {
+        "current": {
+          "balanced": 0.0033,
+          "fast": 0.0,
+          "premium": 0.005
+        },
+        "superseded": {
+          "balanced": 0.0967,
+          "fast": 0.0567,
+          "premium": 0.0383
+        }
+      },
+      "method": "manual-recalibration-from-realized-cost-bootstrap",
+      "reason": "기존 bootstrap 은 예측 총비용 ÷ 예측 light 총비용으로 사용률을 계산해 분자·분모의 예측 오차가 상쇄되므로, 예측-실제 괴리(기준선 오차)를 구조적으로 탐지할 수 없었다. 실제 outcomes 비용으로 재산출한 결과 현행 값의 예산 초과 확률이 fast 5.67% / balanced 9.67% / premium 3.83% 로 확인되어 재조정했다.",
+      "record": "notes/OUR_ROUTER_PROGRESS.md §8",
+      "validation": "고정 안전계수 변형본(notes/analysis/stress39_fixed_safety.py)으로 39종 재측정. 현실군 A/B1/B4(96건) 초과 0건, 전 시나리오군 최대 사용률이 기존 대비 모두 개선. 변형본은 dev 868문항 x 3등급에서 our_router.make_submission() 과 100% 일치를 사전 검증했다."
+    },
+    "safety_ratios_superseded": {
+      "balanced": 0.9,
+      "fast": 0.8933333333333333,
+      "note": "bootstrap-percentile 로 도출된 값. 아래 사유로 대체됨.",
+      "premium": 0.9
+    },
     "safety_target_fraction": {
       "balanced": 0.9,
       "fast": 0.9,

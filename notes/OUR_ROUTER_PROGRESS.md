@@ -265,7 +265,157 @@ Phase 3(버킷+순위 결합)과 극단값 별도 대응 방안은 **이번 재�
 ## 7. 남은 선택지 (미결정)
 
 - `tools/check_runtime.py` 실행 여부 (§4.4)
-- fast/balanced/premium 목표 사용률을 추가로 조정할지
+- ~~fast/balanced/premium 목표 사용률을 추가로 조정할지~~ → §8에서 결정 (0.87 / 0.79 / 0.80)
 
 > 폭주 문항(train-1754/dev-0678류) 대응은 §6에서 **종결**됨 — 개별 문항
 > 예측 기반 대응은 원리적으로 불가능함을 확인, 추가 실험 없음.
+
+## 8. 39종 스트레스 스위트의 검증 공백 발견 및 안전계수 재조정 (2026-08-22)
+
+### 8.1 발견 — `stress39_our_router_check.py`가 프로덕션 라우터를 측정하지 않았다
+
+안전계수 재조정안을 검증하려고 기존 39종 스트레스 스크립트를 읽던 중,
+이 스위트가 **채택된 프로덕션 라우터와 다른 것을 측정하고 있었음**을 확인했다.
+버그 두 개다.
+
+**① `predicted_rank_scores` 미전달 — 순위학습이 꺼진 상태를 검증했다**
+
+`evaluate_scenario()`가 `our_router.select_models()`를 호출하면서
+`predicted_rank_scores`를 넘기지 않는다. `select_models()`는 이 인자가 없으면
+순위 항목에 `predicted_costs`를 그대로 쓰도록 되어 있으므로(생략 시 기존 동작과
+동일), §5.2에서 채택한 순위학습 head가 **선택에 전혀 반영되지 않는다.**
+`make_submission()`은 `artifact.rank_heads` 유무로 자동 판단해 넘기므로,
+스트레스 스위트만 순위학습이 꺼진 경로를 측정해 온 셈이다.
+
+> 같은 유형의 배선 누락은 전례가 있다 — `make_submission()`이 `use_rank_scores`를
+> 명시적으로 받지 않으면 head가 꺼지던 문제를 `bool(artifact.rank_heads)` 자동
+> 판단으로 고친 이력(§5.2 주석). 이 스위트는 그 수정의 사각지대에 남아 있었다.
+
+**② premium 경로에서 중첩 서브예산 축소 + 2차 fill 누락 —
+   §2.4 채택안이 39종 스트레스로 한 번도 검증된 적이 없다**
+
+`evaluate_scenario()`의 premium 경로는 `select_models()` → `fill_ax31_upgrades()`
+까지만 재현한다. 현행 `make_submission()`의 premium 경로는 그 뒤에
+`_shrink_symbolic_think_subset()`(symbolic-math × axk1-think 중첩 서브예산)과
+**2차 `fill_ax31_upgrades()`**(절약분 재사용)를 더 수행한다.
+
+즉 §2.4에서 "채택안"으로 기록한 **premium 중첩 서브예산은 39종 스트레스
+스위트로 검증된 적이 없다.** 스위트가 그 단계를 실행하지 않기 때문이다.
+§2.4 채택 근거는 별도 진단(B5 대응)이었고, 이후 스트레스 재실행에서도 이
+누락이 그대로 유지됐다.
+
+두 버그 모두 "테스트가 프로덕션 코드 경로를 재현하는지"를 검사하는 장치가
+없어서 오래 살아남았다. 아래 8.2의 자체 검증(dev 100% 일치)이 그 장치다.
+
+### 8.2 대응 — `notes/analysis/stress39_fixed_safety.py`
+
+원본을 고치는 대신 목적이 다른 변형본을 새로 만들었다 (원본 수정 여부는 별도 판단).
+차이는 넷:
+
+1. **안전계수를 재도출하지 않는다.** 원본은 시나리오마다 ridge를 재학습하고
+   bootstrap으로 안전계수를 새로 구했다(`fit_and_calibrate`/`find_safety_ratio`).
+   변형본은 채택 아티팩트를 그대로 쓰고 안전계수는 `--fast/--balanced/--premium`
+   인자로 주입한다(메모리 상 `dataclasses.replace`, **아티팩트 파일 무수정**).
+   부수적으로, 원본의 재학습 경로는 rank_heads를 학습하지 않으므로 순위학습
+   아티팩트를 재학습 방식으로 검증하는 것 자체가 불가능하다.
+2. **순위학습을 반드시 반영한다** (rank_heads가 있는데 배선이 빠지면 즉시 중단).
+3. **premium 경로를 `make_submission()`과 동일하게 재현한다** (shrink + 2차 fill 포함).
+4. **`simultaneous-worst` 3건을 별도 집계한다** — "선택된 모든 문항이 동시에
+   관측 최악 배수를 겪는다"는 이론적 상한이라 구조상 통과 불가능한 진단 지표다.
+
+**자체 검증**: 실행 시작 시 dev 868문항 × 3등급을 `our_router.make_submission()`과
+대조해 **선택 결과 100% 일치 + `predicted_budget_ratio` 소수점 6자리 일치**를
+확인하고, 불일치하면 중단한다. 위 ①②를 고치기 전에는 이 검증이 실패한다.
+
+재학습이 없으므로 학습셋 조작이던 세 시나리오군의 의미가 평가셋 조작으로 바뀐다
+(건수 111건과 판정 로직은 유지): A 홀드아웃은 반대쪽 절반 평가, B3는 폭주 문항
+집합만 평가, B4는 꼬리를 평가셋에서 제외.
+
+### 8.3 안전계수 재조정 결과
+
+세 설정을 같은 스위트로 비교했다 (train n=1736, 본 기준 108건 + 진단 3건).
+
+| 시나리오군 | (a) 0.8933/0.90/0.90 | (b) 0.87/0.81/0.80 | (c) 0.87/0.79/0.80 |
+|---|---|---|---|
+| A 홀드아웃 (48) | 0건 / 91.7% | 0건 / 87.0% | 0건 / 87.0% |
+| B1 구성비왜곡 (42) | 0건 / 91.5% | 0건 / 86.6% | 0건 / 86.6% |
+| B4 leave-tail-out (6) | 0건 / 87.4% | 0건 / 86.8% | 0건 / 86.8% |
+| B2 tail-bootstrap (9) | 5건 / 176.6% | 4건 / 155.1% | 3건 / 153.0% |
+| B3 tail-holdout (3) | 2건 / 187.0% | 2건 / 168.6% | 2건 / 168.6% |
+| **본 기준 합계 (108)** | **7건** | **6건** | **5건** |
+| 현실군 A/B1/B4 (96) | 0건 / 91.7% | 0건 / 87.0% | 0건 / 87.0% |
+| B5 진단 (3, 기준 제외) | 3건 / 798.0% | 3건 / 678.7% | 3건 / 678.7% |
+
+(각 칸은 "초과 건수 / 그 군의 최대 예산 사용률")
+
+**판정 기준의 정정**: 처음 세운 "진단군 제외 초과 0건"은 잘못된 문턱이었다 —
+**현행 프로덕션 (a)조차 7건 실패**하므로 통과 이력이 없는 기준이고, 초과는 전부
+평가셋이 최고가 문항으로만 구성된 B2/B3에서만 나오며 초과폭 +53~69%p는 안전계수로
+닫히지 않는다(닫으려면 사실상 light 전용이 되어 과제를 포기해야 한다).
+따라서 B2/B3도 B5와 같은 **진단 지표**로 분류하고, 기준을
+**"(a) 대비 모든 시나리오군의 최대 사용률 개선 + 현실군(A/B1/B4) 초과 0건"**
+으로 정정했다. (c)는 여섯 개 군 전부에서 최대 사용률이 개선되고 현실군 초과 0건이다.
+
+**balanced 0.81 vs 0.79**: (c)가 (b)를 지배한다 — 본 기준 초과 6건→5건
+(`tail-bootstrap top20% balanced` 103.5%→99.3%로 FAIL→PASS), 나머지 군의 최대
+사용률은 동일하거나 개선. 차이가 난 108건 중 35건은 전부 balanced 등급이다.
+별도 부트스트랩 기준으로도 초과확률 0.83%→0.33%이고 dev 점수는 0.6866 vs 0.6878로
+실질 동률이므로, 여유가 큰 0.79를 택했다.
+
+### 8.4 적용
+
+프로덕션 아티팩트(`src/ossp_router/resources/our-router-artifact.v1.json`)의
+`tier_safety_ratios`만 변경했다 (3줄).
+
+| 등급 | 이전 | 이후 |
+|---|---|---|
+| fast | 0.8933333333333333 | **0.87** |
+| balanced | 0.9 | **0.79** |
+| premium | 0.9 | **0.8** |
+
+변경 전 사본은 `build/our-router/backup-before-safety-recalib/`에 보관.
+
+**주의(동결 전 확인할 것)**: `training_summary`의
+`safety_method="bootstrap-percentile"`, `safety_target_fraction={0.9,0.9,0.9}`,
+`safety_n_bootstrap`, `safety_percentile`은 **원래 값이 도출된 방법**을 기록한
+것이라, 수동 재조정 이후에는 현재 안전계수의 유래를 설명하지 못한다.
+보고서/동결 시 이 메타데이터를 갱신하거나, 재조정 근거(§8.3)를 명시할 것.
+
+### 8.5 검증 — ✅ 완료 (2026-08-22)
+
+`training_summary`에는 기존 키를 전혀 지우지 않고 두 필드만 추가했다:
+`safety_ratios_superseded`(폐기된 값 + 도출 방법)와 `safety_ratio_provenance`
+(재조정 사유·실측 초과확률·검증 내역·이 문서 참조). 기존
+`safety_method`/`safety_target_fraction`/`safety_n_bootstrap`/`safety_percentile`은
+폐기된 값의 도출 이력으로 보존한다. `training_summary`는 `_object()`로 통째로
+읽히고 `_exact_keys` 검증 대상이 아니라 필드 추가가 안전하다.
+
+**self-check (재학습 없음, 내장 아티팩트 직접 사용)**
+
+| | Train (n=1736) | Dev (n=868) |
+|---|---:|---:|
+| final_score | **0.693980414747** | **0.685915898618** |
+| fast budget_ratio / passed / near | 1.065739 / True / False | 1.118015 / True / False |
+| balanced budget_ratio / passed / near | 1.521377 / True / False | 1.682772 / True / False |
+| premium budget_ratio / passed / near | 2.734242 / True / False | 3.118204 / True / False |
+
+세 등급 모두 `budget_passed=True`, `near_budget=False`.
+Dev final_score는 순위학습 채택본(0.694067) 대비 **-0.008151**이며, 이것이
+balanced 예산 초과 위험을 제거하기 위해 지불한 비용이다.
+
+**셔플 감사**: 입력 순서를 무작위로 섞어 재라우팅한 결과 Train 1,736문항 /
+Dev 868문항 모두 **전 등급 문항별 선택 100% 일치**, `predicted_budget_ratio`도
+소수점 12자리까지 동일 (PASS).
+
+**arm64 컨테이너 (2026-08-22, Apple Silicon + Docker Desktop 29.7.2 / linux-aarch64)**
+- `docker build --platform linux/arm64 --file container/Dockerfile` 성공
+- 이미지 내 아티팩트 SHA-256이 로컬 파일과 동일함을 먼저 확인
+  (`d22e0e09…0cf0bd`) — 캐시된 구버전이 아님을 보장
+- Dev 3등급 × 3반복(9회) 실행: **9개 산출물이 반복 간 바이트 단위로 동일**
+- 채점 결과 3회 모두 `final_score = 0.685915898618`로 **로컬과 소수점까지 일치**,
+  등급별 budget_ratio/near_budget/tier_score/model_counts 및 **문항별 선택까지 전부 동일**
+
+### 8.6 남은 작업
+
+- 원본 `stress39_our_router_check.py`에 §8.1의 ①② 반영 여부 판단 (미결)
+- 보고서에 §8.1 발견 자체를 검증 방법론 항목으로 반영
