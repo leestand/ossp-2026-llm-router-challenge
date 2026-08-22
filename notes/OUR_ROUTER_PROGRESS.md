@@ -437,6 +437,12 @@ Dev 868문항 모두 **전 등급 문항별 선택 100% 일치**, `predicted_bud
 > `python:3.11.15-alpine`이므로 실제 제출 환경에는 영향이 없다. 두 건 모두
 > 안전계수 변경과 무관함은 `fc87b75` worktree 비교로 확인했다.
 
+> **분석 스크립트 실행 환경**: `notes/analysis/cowork/`는 numpy가 필요하며 이
+> 머신에서는 `/opt/anaconda3/bin/python3.11`로 실행한다. 유닛테스트와 동일한
+> 인터프리터다. 제출 컨테이너(`python:3.11.15-alpine`)는 표준 라이브러리만
+> 사용하므로 무관하다. 스윕 결과는 Cowork 세션(x86_64 Linux)과 이
+> 머신(arm64 macOS)에서 소수점까지 일치함을 확인했다.
+
 ### 9.1 `.dockerignore` 기대 배열 불일치 — 테스트를 고침
 
 `tests/test_repository_policy.py`의 `expected_dockerignore`가 하드코딩 배열인데,
