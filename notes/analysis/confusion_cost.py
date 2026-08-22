@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """비용가중 confusion 진단 — train only. 분류 규칙은 수정하지 않는다.
 
 사전 판정 규칙 (실행 전 동결)

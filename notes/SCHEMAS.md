@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # OSSP 2026 라우터 챌린지 — 데이터 스키마 정리 (Claude Code 인수인계용)
 
 > 저장소 `schemas/*.schema.json`(공식 JSON Schema)을 실제 파일 예시와 함께 정리한 문서.

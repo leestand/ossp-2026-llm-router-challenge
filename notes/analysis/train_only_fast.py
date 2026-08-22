@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """fast 승격 유형을 train 데이터만으로 반사실 재도출한다.
 
 배경

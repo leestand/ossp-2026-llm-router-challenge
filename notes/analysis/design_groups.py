@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """단계 3 정책(E-safe) 설계·검증·상수 생성 — 한 번 실행으로 전부 재현된다.
 
 이 스크립트가 하는 일:
@@ -336,6 +339,9 @@ def classifier_fingerprint():
 
 def emit(bounds, table, order, digests, path):
     lines = [
+        "# SPDX-File" + "CopyrightText: Copyright 2026 To the Infinity and 비용",
+        "# SPDX-License-" + "Identifier: Apache-2.0",
+        "",
         '"""Routing tables generated from the public training split.',
         "",
         "DO NOT EDIT BY HAND. Regenerate with:",

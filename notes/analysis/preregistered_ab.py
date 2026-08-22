@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """A/B 사전 등록 실험 — fast 승격 구성을 실험이 결정한다.
 
 판정 규칙 (실행 전 동결. 결과를 보고 바꾸지 않는다)

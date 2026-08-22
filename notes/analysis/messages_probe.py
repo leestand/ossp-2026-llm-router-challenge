@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """messages형 입력에 대한 분류 견고성 진단 — 진단만. 코드는 수정하지 않는다.
 
 공개 train/dev는 100% prompt형이므로, prompt형을 messages형으로 합성 변환해

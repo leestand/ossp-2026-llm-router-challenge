@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """유형별 비용·점수 통계 (오프라인 분석 전용).
 
 outcomes.json(정답지)을 읽으므로 라우터 런타임 코드에 포함시키면 안 된다.

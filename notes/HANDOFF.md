@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # OSSP 2026 SKT — Efficient LLM Routing Challenge 인수인계
 
 > 이 문서는 Cowork 세션에서 진행한 데이터 분석 결과를 Claude Code로 이어받기 위한 컨텍스트입니다.

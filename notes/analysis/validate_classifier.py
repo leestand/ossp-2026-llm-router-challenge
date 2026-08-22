@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """이식된 분류기(ossp_router.heuristic) 검증 — 오프라인 전용.
 
 라벨 파일(notes/*.json)과 비교해 유형 분포 재현 여부와 AIME 감지 성능을 잰다.

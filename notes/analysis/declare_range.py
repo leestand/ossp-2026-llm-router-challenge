@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """동결 정책의 dev 예측 범위를 **train 데이터만으로** 산출한다.
 
 공식 (실행 전 고정)

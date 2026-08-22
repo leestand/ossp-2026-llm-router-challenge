@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """현행 그룹 단위 fast 정책을 train 데이터만으로 반사실 재도출한다.
 
 `train_only_fast.py`는 단계 2의 **유형 단위** 결정을 재도출했다. 현행 정책은

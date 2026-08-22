@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """Routing tables generated from the public training split.
 
 DO NOT EDIT BY HAND. Regenerate with:

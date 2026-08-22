@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """유형 -> 모델 정책을 오프라인으로 평가한다 (정책 설계용).
 
 유형은 라벨이 아니라 **이식된 분류기**(ossp_router.heuristic)로 정한다.

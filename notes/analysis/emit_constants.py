@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+# SPDX-License-Identifier: Apache-2.0
+
 """heuristic.py에 넣을 그룹 배낭 상수를 train에서 생성해 Python 리터럴로 출력한다.
 
 부동소수점은 플랫폼별 최하위 비트 차이로 승격 판정을 뒤집을 수 있으므로
