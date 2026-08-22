@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # our_router.py 챌린저 트랙 진행 기록
 
 > `notes/HANDOFF.md`는 `heuristic.py` 기반 유형/그룹 배낭 라우팅 트랙(단계 0~3, 2026-08-16 동결)을
@@ -419,3 +424,56 @@ Dev 868문항 모두 **전 등급 문항별 선택 100% 일치**, `predicted_bud
 
 - 원본 `stress39_our_router_check.py`에 §8.1의 ①② 반영 여부 판단 (미결)
 - 보고서에 §8.1 발견 자체를 검증 방법론 항목으로 반영
+
+## 9. 저장소 정리와 기존 테스트 부채 (2026-08-23)
+
+제출 준비 과정에서 유닛테스트 4건이 실패하고 있음을 확인했다. `fc87b75`(안전계수
+커밋 직전)에 임시 worktree를 만들어 같은 스위트를 돌려 **4건 모두 안전계수 변경
+이전부터 있던 실패**임을 확인했다. 라우팅·채점·예산 로직 테스트는 전부 통과한다.
+
+> **유닛테스트 실행 환경 주의**: 이 머신의 Python 3.13에서는 2건이 실패한다
+> (#1 `setuptools` 미설치로 wheel 빌드 실패, #4 재귀 깊은 JSON의 오류 메시지 순서).
+> **Python 3.11에서는 270건 전부 통과**하며, 제출 컨테이너는
+> `python:3.11.15-alpine`이므로 실제 제출 환경에는 영향이 없다. 두 건 모두
+> 안전계수 변경과 무관함은 `fc87b75` worktree 비교로 확인했다.
+
+### 9.1 `.dockerignore` 기대 배열 불일치 — 테스트를 고침
+
+`tests/test_repository_policy.py`의 `expected_dockerignore`가 하드코딩 배열인데,
+`dfdd1e5`(컨테이너 연결)에서 `.dockerignore`에 추가한 허용목록 3줄이 반영되지
+않았다. **`.dockerignore` 쪽이 옳다** — 이 3줄이 없으면 컨테이너에 라우터가 들어가지
+않는다. 따라서 테스트 기대 배열에 다음을 추가했다.
+
+```
+!src/ossp_router/our_router.py
+!src/ossp_router/routing_tables.py
+!src/ossp_router/resources/our-router-artifact.v1.json
+```
+
+### 9.2 Python 3.13에서 실패하는 상위 저장소 테스트 2건 — 고치지 않음
+
+둘 다 **인터프리터 버전에 종속된 환경 문제**이고 라우팅 경로와 무관하다.
+공식 컨테이너 기반 이미지가 `python:3.11.15-alpine`이므로 **Python 3.11에서는
+270건 전부 통과**한다(실패 0, 스킵 11).
+
+| 테스트 | 원인 |
+|---|---|
+| `test_cli.test_wheel_console_script_uses_bundled_policy_outside_checkout` | 이 머신의 Homebrew Python 3.13에 `setuptools`가 없어 wheel 빌드 실패. PEP 668(externally-managed-environment)로 `pip install setuptools`가 차단된다. `setuptools`가 있는 인터프리터(3.11)에서는 통과 |
+| `test_runtime.test_external_json_recursion_is_bounded_infrastructure_error` | 테스트가 2,000단계 중첩 JSON에서 `RecursionError`를 기대하는데, **Python 3.13은 이 깊이를 정상 파싱한다**(3.11에서는 `RecursionError` 발생). 파싱이 성공하면 값이 dict가 아니어서 다른 메시지("이미지 크기 증거의 필드 구성이 올바르지 않습니다")로 넘어가 정규식 `"JSON"`과 어긋난다. `runtime.py`는 이미 `RecursionError`를 잡아 `InfrastructureUnavailable`로 감싸고 있으므로 **런타임 코드에는 결함이 없다** — 상위 저장소 테스트의 전제가 3.12 이하에 묶여 있을 뿐이다 |
+
+→ 상위 저장소 코드/테스트라 수정하지 않고 기록만 한다. **검증은 Python 3.11 기준으로
+수행한다.**
+
+### 9.3 SPDX 헤더 정리
+
+`test_commentable_files_have_spdx_tags`가 파일 본문에서 SPDX 태그를 직접 찾는다
+(`REUSE.toml` annotation은 이 테스트를 통과시키지 못한다 — `reuse lint`와 기준이
+다르다). 헤더가 없던 23개 파일에 `Copyright 2026 To the Infinity and 비용` /
+`Apache-2.0` 헤더를 넣었다. `.md`는 `<!-- -->`, `.py`는 `#` 주석이며,
+`notes/classify.py`만 PEP 263 인코딩 선언 아래에 넣었다.
+
+**주의 — `src/ossp_router/routing_tables.py`는 생성 파일이다.**
+`notes/analysis/design_groups.py --emit`이 만들므로, 파일에만 헤더를 넣으면 재생성 시
+사라진다. `emit()` 템플릿에도 같은 헤더를 추가한 뒤 `--emit`을 재실행해 **결과가 손으로
+넣은 것과 바이트 단위로 동일**함을 확인했다(SHA-256 `661c515c…3471bc`, 검증 35회/등급
+전 등급 통과). 표 내용은 변하지 않았고 diff는 헤더 3줄뿐이다.
