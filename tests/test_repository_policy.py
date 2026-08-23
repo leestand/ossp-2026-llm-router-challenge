@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 SK TELECOM CO., LTD.
 # SPDX-License-Identifier: Apache-2.0
+# Modified 2026 by To the Infinity and 비용
 
 """Repository structure, licensing, and participant-document checks."""
 
@@ -633,6 +634,7 @@ class RepositoryPolicyTest(unittest.TestCase):
         expected_dockerignore = [
             "# SPDX-" + "FileCopyrightText: Copyright 2026 SK TELECOM CO., LTD.",
             "# SPDX-" + "License-Identifier: Apache-2.0",
+            "# Modified 2026 by To the Infinity and 비용",
             "",
             "**",
             "!src/",

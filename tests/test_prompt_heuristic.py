@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 SK TELECOM CO., LTD.
 # SPDX-License-Identifier: Apache-2.0
+# Modified 2026 by To the Infinity and 비용
 
 from __future__ import annotations
 

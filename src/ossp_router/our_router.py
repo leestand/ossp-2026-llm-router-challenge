@@ -55,6 +55,26 @@ DEFAULT_HASH_BINS = 256
 MIN_HASH_BINS = 16
 MAX_HASH_BINS = 16_384
 PREMIUM_AX31_FILL_SAFETY_RATIO = 0.65
+# 제출 경로의 모델 허용 정책. heuristic._TIER_ALLOWS_THINK와 premium에서 값이
+# 다른데, 중복이 아니라 설계 차이다. our_router는 문항 단위 선택이라 premium에서
+# think가 점수의 원천이며(dev 124개, 중첩 서브예산으로 방어), our_router는
+# heuristic.plan_models를 호출하지 않는다 -- 임포트하는 것은 특징 추출 함수뿐이다.
+#
+# 등급별 선택 가능 모델. axk1-think는 단일 문항 비용이 balanced 예산의 최대
+# 22.6%(n=868), 98.1%(n=200)를 차지해 작은 배치에서 예산 전체를 삼킬 수 있다
+# (notes/analysis/cowork/batch_size_sensitivity.py).
+#   balanced: 측정된 위험 감소(신뢰구간 비겹침) + 점수 +0.0046 -- think로 가던
+#             예산을 light->ax31 승격에 쓰는 편이 두 축 모두 낫다.
+#   fast:     위험 감소가 측정된 것이 아니라, 구성 의존 노출을 제거한 것이다.
+#             dev fast는 think를 0개 고르지만 train fast는 2개 고르며(노출의
+#             증거), fast는 배수 1.25로 가장 빡빡하고 가중치 0.4로 가장 크다.
+#             비용은 0 이하(dev 동일, train +0.00086).
+#   premium:  think가 점수의 원천이므로 유지.
+_TIER_ALLOWED_MODELS = {
+    "fast": ("ax31-light", "ax31"),
+    "balanced": ("ax31-light", "ax31"),
+    "premium": MODEL_IDS,
+}
 SYMBOLIC_THINK_SUBBUDGET_SHRINK = 0.5
 # symbolic-math x axk1-think 후보군에만 적용하는 중첩 서브 예산 축소 계수.
 # B5 진단(전역 worst_ratio 스트레스)에서 symbolic-math가 axk1-think 비용을
@@ -566,6 +586,7 @@ def select_models(
     budget_multiplier: float,
     safety_ratio: float,
     predicted_rank_scores: Optional[Sequence[Mapping[str, float]]] = None,
+    allowed_models: Optional[Sequence[str]] = None,
 ) -> Tuple[Tuple[str, ...], float]:
     """아이디어 ② 순위학습: predicted_rank_scores를 주면 문항별 모델 선택
     기준(penalty 항)만 순위 점수로 바꾸고, 예산 총합/cap 계산은 항상
@@ -579,12 +600,20 @@ def select_models(
     effective_ratio = max(1.0, budget_multiplier * safety_ratio)
     cap = light_total * effective_ratio
     ranking_rows = predicted_rank_scores if predicted_rank_scores is not None else predicted_costs
+    # 등급별 후보 축소(allowed_models). 생략하면 기존 동작과 완전히 동일하다.
+    # 타이브레이크는 후보 목록이 아니라 MODEL_IDS 기준을 유지해야 후보를 줄여도
+    # 남은 모델 사이의 우선순위가 변하지 않는다.
+    candidates = MODEL_IDS if allowed_models is None else tuple(allowed_models)
+    if not candidates or any(model_id not in MODEL_IDS for model_id in candidates):
+        raise ValueError("allowed_models는 MODEL_IDS의 비어 있지 않은 부분집합이어야 합니다.")
+    if MODEL_IDS[0] not in candidates:
+        raise ValueError("allowed_models에는 light 모델이 반드시 포함되어야 합니다.")
 
     def choose(penalty: float) -> Tuple[Tuple[str, ...], float]:
         selected = []
         for scores, costs, rank_scores in zip(predicted_scores, predicted_costs, ranking_rows):
             model_id = max(
-                MODEL_IDS,
+                candidates,
                 key=lambda candidate: (
                     scores[candidate] - penalty * rank_scores[candidate] / light_total,
                     -MODEL_IDS.index(candidate),
@@ -773,6 +802,7 @@ def make_submission(
         budget_multiplier=float(policy.tiers[tier].budget_multiplier),
         safety_ratio=safety,
         predicted_rank_scores=rank_scores,
+        allowed_models=_TIER_ALLOWED_MODELS[tier],
     )
     fill_safety = None
     if tier == "premium":

@@ -11394,9 +11394,9 @@
     }
   },
   "tier_safety_ratios": {
-    "balanced": 0.79,
+    "balanced": 0.77,
     "fast": 0.87,
-    "premium": 0.8
+    "premium": 0.77
   },
   "training_summary": {
     "cost_bucket_quantile": {
@@ -11428,12 +11428,125 @@
     "safety_n_bootstrap": 100,
     "safety_percentile": 95.0,
     "safety_ratio_provenance": {
-      "measured_overrun_probability_dev": {
-        "current": {
-          "balanced": 0.0033,
-          "fast": 0.0,
-          "premium": 0.005
+      "batch_size_recalibration": {
+        "change": {
+          "balanced": "0.79 -> 0.77",
+          "fast": "0.87 유지",
+          "premium": "0.80 -> 0.77"
         },
+        "date": "2026-08-23",
+        "measured_overrun_probability_at_previous_ratios": {
+          "note": "0.79/0.80 시점 값이며 배치 크기를 분리하지 않은 측정이다. 참고용이며, 현재값의 단일 출처는 measured_overrun_probability_dev_by_batch다.",
+          "ratios": {
+            "balanced": 0.79,
+            "fast": 0.87,
+            "premium": 0.8
+          },
+          "values": {
+            "balanced": 0.0033,
+            "fast": 0.0,
+            "premium": 0.005
+          }
+        },
+        "measured_overrun_probability_dev_by_batch": {
+          "balanced": {
+            "n200": 0.029,
+            "n400": 0.004,
+            "n868": 0.0003,
+            "safety": 0.77
+          },
+          "fast": {
+            "n200": 0.0093,
+            "n400": 0.002,
+            "n868": 0.0003,
+            "safety": 0.87
+          },
+          "premium": {
+            "n200": 0.0533,
+            "n400": 0.022,
+            "n868": 0.003,
+            "safety": 0.77
+          }
+        },
+        "method": "notes/analysis/cowork/batch_size_sensitivity.py, B=3000, 구성별 결정론적 RNG, 95% Wilson 신뢰구간",
+        "previous_ratios": {
+          "balanced": 0.79,
+          "fast": 0.87,
+          "premium": 0.8
+        },
+        "rationale_1_batch_size_sensitivity": {
+          "note": "예산은 배치 크기에 비례하지만 단일 고비용 문항의 비용은 고정이므로, 배치가 작을수록 초과 위험이 급증한다. 평가셋 크기는 주최측 미공개(DATA_CARD.md).",
+          "reproduce": "notes/analysis/cowork/batch_size_sensitivity.py",
+          "think_max_item_share_of_balanced_budget": {
+            "n1500": 0.131,
+            "n200": 0.981,
+            "n400": 0.49,
+            "n868": 0.226
+          }
+        },
+        "rationale_2_marginal_price": {
+          "decisions": {
+            "balanced_0.79_to_0.77": {
+              "basis": "n=200은 B=1500 dev 부트스트랩, n=400은 같은 스윕 기준",
+              "breakeven": 0.00207,
+              "limitation": "관측된 위험 감소 0.23%p는 B=3000 표본오차(±0.61%p) 안에 있어 크기를 실증하지 못한다. 동일 구성(0.79 + think 금지)이 실행별로 3.13% / 4.17% / 4.67%로 관측되었다(§9 RNG 키 한계). 다만 안전계수 인하는 선택 예산을 단조 감소시키므로 방향은 구조적으로 보장된다. 비용 0.000346은 확정이고 이득은 양수이되 크기 미상 -- 일회성·비가역 제출의 위험회피 관점에서 채택했다. premium 0.67% -> 0.30% (SE ±0.29%p)도 같은 성격이다.",
+              "n868_note": "n=868은 B=3000에서 히트 1건 수준이라 측정 한계 이하다. 양쪽 모두 ≈0으로 본다(증가로 읽지 말 것).",
+              "price_per_pp_n200": 0.00018,
+              "price_per_pp_n200_B3000": 0.0015,
+              "price_per_pp_n200_B3000_basis": "3.13% -> 2.90% (B=3000 스윕, 같은 실행 안의 비교)",
+              "price_per_pp_n400": 0.00054,
+              "verdict": "어느 기준으로도 손익분기 아래 -- 채택"
+            },
+            "premium_0.77_to_0.74": {
+              "basis": "n=868",
+              "breakeven": 0.00216,
+              "price_per_pp": 0.00471,
+              "verdict": "기각"
+            },
+            "premium_0.80_to_0.77": {
+              "basis": "n=868",
+              "breakeven": 0.00216,
+              "price_per_pp": 0.00096,
+              "verdict": "채택"
+            }
+          },
+          "note": "등급 가치 = 가중치 x 등급 점수. 손익분기 단가 = 등급 가치 x 1%p. 초과확률 1%p를 줄이는 데 드는 점수 비용이 손익분기보다 싸면 채택한다.",
+          "tier_value": {
+            "balanced": 0.20737,
+            "premium": 0.21645
+          }
+        },
+        "rationale_3_tier_allowed_models": {
+          "documented": {
+            "balanced": [
+              "ax31-light",
+              "ax31"
+            ],
+            "fast": [
+              "ax31-light",
+              "ax31"
+            ],
+            "premium": [
+              "ax31-light",
+              "ax31",
+              "axk1-think"
+            ]
+          },
+          "note": "fast/balanced에서 axk1-think를 선택 후보에서 제외한다. 이 정책의 권위 있는 정의는 아티팩트가 아니라 코드(our_router._TIER_ALLOWED_MODELS)에 있으며 여기 기록은 문서용이다.",
+          "score_effect": {
+            "dev_balanced": 0.004607,
+            "dev_fast": 0.0,
+            "train_fast": 0.00086
+          },
+          "stress39_balanced": "초과 2건(최대 사용률 162.3%) -> 0건"
+        },
+        "record": "notes/OUR_ROUTER_PROGRESS.md §10",
+        "unresolved": {
+          "count": 3,
+          "note": "premium 39종 잔여 초과 3건(B2/B3 tail-only, 초과 폭 +53~69%p)은 어떤 안전계수로도 닫히지 않아 B5 simultaneous-worst와 동일하게 진단용으로 분류한다."
+        }
+      },
+      "measured_overrun_probability_dev": {
         "superseded": {
           "balanced": 0.0967,
           "fast": 0.0567,

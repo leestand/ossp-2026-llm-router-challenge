@@ -172,6 +172,7 @@ def route_batch(
         budget_multiplier=multiplier,
         safety_ratio=safety_ratio,
         predicted_rank_scores=rank_scores,
+        allowed_models=our_router._TIER_ALLOWED_MODELS[tier],
     )
     if tier == "premium":
         fill_safety = our_router.PREMIUM_AX31_FILL_SAFETY_RATIO
