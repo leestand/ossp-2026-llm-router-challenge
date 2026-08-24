@@ -1,6 +1,7 @@
 <!--
 SPDX-FileCopyrightText: Copyright 2026 SK TELECOM CO., LTD.
 SPDX-License-Identifier: Apache-2.0
+Modified 2026 by To the Infinity and 비용
 -->
 
 # Efficient LLM Routing Challenge
@@ -208,6 +209,50 @@ URL`로 공개 저장소를 제출합니다. 마감 전에는 결과보고서를
 참가자용 컨테이너 예제와 공개 평가 하네스가 들어 있습니다. 공식 플랫폼은
 `linux/arm64`이며 최종 자원 한도는
 [컨테이너 실행 규격](docs/RUNTIME.md)에 동결했습니다.
+
+## 참가 팀 — To the Infinity and 비용
+
+이 fork는 위 챌린지에 제출하는 라우터 구현을 담고 있습니다. 상위 저장소가
+제공하는 baseline·하네스·문서는 그대로 두고, 아래를 더했습니다.
+
+| 항목 | 위치 |
+|---|---|
+| 제출 라우터 | [`src/ossp_router/our_router.py`](src/ossp_router/our_router.py) |
+| 학습 아티팩트 | [`src/ossp_router/resources/our-router-artifact.v1.json`](src/ossp_router/resources/our-router-artifact.v1.json) |
+| 학습 파이프라인 | [`notes/analysis/train_our_router.py`](notes/analysis/train_our_router.py) |
+| 설계·검증 기록 | [`notes/OUR_ROUTER_PROGRESS.md`](notes/OUR_ROUTER_PROGRESS.md) |
+| 분석 스크립트 색인 | [`notes/analysis/README.md`](notes/analysis/README.md) |
+
+### 접근
+
+프롬프트만으로 dense 특징 15개와 해시 n-gram 256개를 만들고, ridge 회귀로
+모델별 점수와 로그 비용을 예측한 뒤, 배치 단위 라그랑주 탐색으로 예산 안에서
+품질 합을 최대화합니다. 비용 순서에는 pairwise 순위학습 헤드를 함께 쓰고,
+등급별 안전계수와 premium 중첩 서브예산으로 예산 초과를 방어합니다.
+모델 호출도, 문항 ID·순서·메타데이터 참조도 없습니다.
+
+### 결과 (공개 자료 실측)
+
+| | Train (1,736) | Dev (868) |
+|---|---:|---:|
+| final_score | 0.692857142857 | 0.686607142857 |
+| 세 등급 | budget_passed=true, near_budget=false | 동일 |
+
+안전계수는 fast 0.87 / balanced 0.77 / premium 0.77이며, fast·balanced에서는
+`axk1-think`를 선택 후보에서 제외합니다. 근거는
+[`notes/OUR_ROUTER_PROGRESS.md`](notes/OUR_ROUTER_PROGRESS.md) §8(예측-실제
+괴리를 반영한 예산 초과 확률 재산출)과 §10(배치 크기 민감도)에 있습니다.
+
+### 재현
+
+```console
+PYTHONPATH=src python3 -m ossp_router.our_router \
+  --input data/dev/inputs-base.json --tier fast --output build/dev-fast.json
+```
+
+`--artifact`를 생략하면 내장 아티팩트를 사용하며, 컨테이너 진입점도 같은
+경로를 실행합니다. 입력 순서를 섞어도 문항별 선택이 바뀌지 않는 것을
+train·dev 전 등급에서 확인했습니다.
 
 ## 라이선스
 
