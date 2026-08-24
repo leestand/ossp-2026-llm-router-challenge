@@ -231,12 +231,22 @@ URL`로 공개 저장소를 제출합니다. 마감 전에는 결과보고서를
 등급별 안전계수와 premium 중첩 서브예산으로 예산 초과를 방어합니다.
 모델 호출도, 문항 ID·순서·메타데이터 참조도 없습니다.
 
+저장소에는 개발 과정의 비교 기준선인 규칙 기반 라우터
+([`heuristic.py`](src/ossp_router/heuristic.py)의 그룹 배낭 플래너와
+[`routing_tables.py`](src/ossp_router/routing_tables.py), `router-run` CLI로
+실행)가 함께 들어 있습니다. 제출·채점 경로는 컨테이너 진입점이 실행하는
+`our_router.py` 하나이며, 기준선 트랙의 기록은
+[`notes/HANDOFF.md`](notes/HANDOFF.md)에 있습니다.
+
 ### 결과 (공개 자료 실측)
 
 | | Train (1,736) | Dev (868) |
 |---|---:|---:|
 | final_score | 0.692857142857 | 0.686607142857 |
 | 세 등급 | budget_passed=true, near_budget=false | 동일 |
+
+결과는 재배포 가능한 공개 자료(`data/{train,dev}/inputs-base.json`, AIME
+원문 제외분) 기준이며, materialized 전체(1,760/880)와 문항 수가 다릅니다.
 
 안전계수는 fast 0.87 / balanced 0.77 / premium 0.77이며, fast·balanced에서는
 `axk1-think`를 선택 후보에서 제외합니다. 근거는
