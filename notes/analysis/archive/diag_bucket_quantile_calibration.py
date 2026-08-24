@@ -11,9 +11,8 @@ _bucket_quantile_log_cost와 동일한 방식)를 계산하고, 실제 비용과
 
 진단 전용 -- artifact/코드 변경 없음.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_bucket_quantile_calibration.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_bucket_quantile_calibration.py
 """
 
 from __future__ import annotations

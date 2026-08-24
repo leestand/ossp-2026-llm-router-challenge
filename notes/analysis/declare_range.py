@@ -27,7 +27,6 @@ from pathlib import Path
 
 from preregistered_ab import (
     TIERS,
-    TIER_TARGET,
     group_key,
     install_refit,
     install_shipped,
@@ -73,7 +72,7 @@ def main() -> int:
             digest = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
             print(f"  {name}: {digest}")
 
-        print(f"\n=== train 기준값 ===")
+        print("\n=== train 기준값 ===")
         print(f"{'등급':<10}{'quality':>10}{'사용률':>10}{'배수':>7}")
         print("-" * 38)
         for tier in TIERS:
@@ -102,7 +101,7 @@ def main() -> int:
                 f"{f'{low_ratio:.3f} ~ {high_ratio:.3f}':>24}"
             )
         print(f"\nfinal_score 예상 범위: {low_final:.4f} ~ {high_final:.4f}")
-        print(f"near_budget 임계 (배수 x 0.95): "
+        print("near_budget 임계 (배수 x 0.95): "
               + ", ".join(
                   f"{tier} {policy.tiers[tier].budget_multiplier * policy.budget_warning_ratio:.4f}"
                   for tier in TIERS

@@ -426,7 +426,7 @@ def main(argv) -> int:
     stress_composition(rows, policy, results)
     stress_tail(rows, policy, results)
 
-    print(f"기준: 목표사용률 x max(r) < 1,  r = 실사용률 / 추정사용률")
+    print("기준: 목표사용률 x max(r) < 1,  r = 실사용률 / 추정사용률")
     print(f"{'등급':<10}{'목표':>7}{'max(r)':>9}{'목표xmax(r)':>13}{'최악사례':>22}{'판정':>8}")
     print("-" * 71)
     passed = True

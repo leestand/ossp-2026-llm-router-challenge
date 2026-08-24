@@ -21,7 +21,7 @@ route()/sel_vec()/fill_vec()/shrink_vec() 는 our_router.make_submission() 을
 요구: numpy (오프라인 분석 전용. 제출 컨테이너는 표준 라이브러리만 사용한다)
 """
 
-import json, os, sys, math
+import json, os, sys
 from pathlib import Path
 import numpy as np
 _ROOT = Path(__file__).resolve().parents[3]

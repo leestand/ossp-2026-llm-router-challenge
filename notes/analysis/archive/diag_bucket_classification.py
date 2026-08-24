@@ -12,16 +12,15 @@
   3) 대조군: 현재 릿지 회귀의 log-cost OOF 예측을 동일 버킷 경계로 이산화했을 때의
      정확도/최상위 버킷 재현율
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_bucket_classification.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_bucket_classification.py
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))

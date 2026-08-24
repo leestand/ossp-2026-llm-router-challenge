@@ -13,13 +13,13 @@
    중첩 서브예산의 symbolic-math 판정에 쓰고, ``write_submission_atomic``을
    docs/RUNTIME.md가 요구하는 원자적 출력 교체에 재사용한다.
 
-2. 자립형 규칙 기반 라우터(E-safe 정책). ``plan_models``/``make_submission``이
-   (유형, 길이 밴드) 그룹을 고정된 순서로 승격시키며 등급별 목표 사용률 안에
-   머문다. 상수는 공개 train split에서 생성한 ``routing_tables``에서 온다.
-   외부 감사 뒤 think 모델을 전 등급에서 제외한 상태로 동결했고
-   (``_TIER_ALLOWS_THINK``), 비교 기준선 겸 자체 CLI(``router-run``)로 남아
-   있다. **제출 경로는 아니다** -- 컨테이너 진입점은 ``our_router``를 실행하며,
-   등급별 모델 허용은 ``our_router._TIER_ALLOWED_MODELS``가 따로 정한다.
+2. 자립형 규칙 기반 기준선 라우터(E-safe 정책). ``plan_models``/
+   ``make_submission``이 (유형, 길이 밴드) 그룹을 고정된 순서로 승격시키며
+   등급별 목표 사용률 안에 머문다. 상수는 공개 train split에서 생성한
+   ``routing_tables``에서 온다. think 모델은 전 등급에서 제외한다
+   (``_TIER_ALLOWS_THINK``). ``router-run`` CLI로 실행되는 비교 기준선이며
+   제출 경로가 아니다 -- 컨테이너 진입점은 ``our_router``를 실행하고, 제출
+   경로의 등급별 모델 허용은 ``our_router._TIER_ALLOWED_MODELS``가 정한다.
 """
 
 from __future__ import annotations
@@ -300,10 +300,9 @@ _TIER_TARGET_USAGE = {
 # Since exceeding a budget scores the whole tier zero, and the think upgrades
 # on offer were worth about 0.002 of final score, the trade is not worth
 # taking.
-# 이 상수는 E-safe 기준선 라우터 전용이며 제출 경로가 아니다. E-safe는
-# routing_tables 그룹 단위 전부-아니면-전무 승격이라 think를 감당할 입자도가
-# 없어 6a6ae45에서 전 등급 제외·동결했다(premium 예산의 50.2%만 사용).
-# 제출 경로의 정책은 our_router._TIER_ALLOWED_MODELS다.
+# 이 상수는 기준선 라우터(router-run) 전용이며 제출 경로가 아니다. 이 라우터는
+# 그룹 단위 전부-아니면-전무 승격이라 think 비용을 감당할 입자도가 없어 전
+# 등급에서 제외한다. 제출 경로의 정책은 our_router._TIER_ALLOWED_MODELS다.
 _TIER_ALLOWS_THINK = {"fast": False, "balanced": False, "premium": False}
 
 

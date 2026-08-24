@@ -7,9 +7,8 @@
 
    재학습 없음 -- build/our-router/artifact.json 그대로 사용.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\verify_nested_subbudget.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/verify_nested_subbudget.py
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from __future__ import annotations
 import random
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))

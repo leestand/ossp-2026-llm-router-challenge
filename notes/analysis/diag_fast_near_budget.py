@@ -5,11 +5,10 @@
    특정 main_type에 몰려있는지, 고르게 퍼져있는지 확인한다.
 
    현재 build/our-router/artifact.json (target=0.90, shrink=0.5 기본값)을
-   그대로 사용 -- 재학습 없음. 코드 수정 없음, 진단 전용.
+   그대로 사용한다 (재학습 없음, 읽기 전용 진단).
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_fast_near_budget.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_fast_near_budget.py
 """
 
 from __future__ import annotations

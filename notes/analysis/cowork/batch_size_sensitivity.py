@@ -222,7 +222,7 @@ def main():
     print("\n=== 7. 최종 구성 3등급 배치 민감도 ===")
     print("  안전계수는 아티팩트 값, 허용 모델은 our_router._TIER_ALLOWED_MODELS 를 그대로 사용")
     print(f"  (괄호는 95% Wilson 신뢰구간, B={N_BOOTSTRAP})")
-    print(f"  등급별 think 금지: " + ", ".join(f"{t}={TIER_BANS_THINK[t]}" for t in MULT))
+    print("  등급별 think 금지: " + ", ".join(f"{t}={TIER_BANS_THINK[t]}" for t in MULT))
     header = f"{'tier':9s}{'safety':>7s}{'score':>8s}{'think':>7s}"
     print(header + "".join(f"{'n=' + str(x):>22s}" for x in BATCHES))
     for tier in MULT:

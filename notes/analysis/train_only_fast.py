@@ -185,7 +185,7 @@ def main() -> int:
                 if gain > best[0]:
                     best = (gain, subset)
 
-        print(f"\n=== 사전 고정 기준으로 선택된 fast 승격 유형 ===")
+        print("\n=== 사전 고정 기준으로 선택된 fast 승격 유형 ===")
         if not best[1]:
             print("  없음 -> fast는 all-light로 후퇴")
         for family in best[1]:

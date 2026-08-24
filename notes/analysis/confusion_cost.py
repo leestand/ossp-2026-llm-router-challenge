@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
-"""비용가중 confusion 진단 — train only. 분류 규칙은 수정하지 않는다.
+"""비용가중 confusion 진단 — train only, 읽기 전용.
 
 사전 판정 규칙 (실행 전 동결)
 ----------------------------
@@ -32,7 +32,7 @@ from pathlib import Path
 
 from preregistered_ab import LIGHT, AX31, TIERS, install_shipped, load_rows, run_batch
 
-from ossp_router import heuristic, routing_tables
+from ossp_router import routing_tables
 from ossp_router.heuristic import group_key
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,7 +100,8 @@ def main() -> int:
 
         print("=== 1. confusion matrix (문항 수) — 행: 실제, 열: 예측 ===")
         header = "".join(f"{f[:11]:>12}" for f in families)
-        print(f"{'실제\\예측':<18}{header}")
+        corner = '실제\\예측'
+        print(f"{corner:<18}{header}")
         for true_type in families:
             cells = "".join(
                 f"{counts.get((true_type, p), 0):>12}" for p in families
@@ -108,7 +109,8 @@ def main() -> int:
             print(f"{true_type:<18}{cells}")
 
         print("\n=== 1b. confusion matrix (비용가중: ax31 승격 차액 credits) ===")
-        print(f"{'실제\\예측':<18}{header}")
+        corner = '실제\\예측'
+        print(f"{corner:<18}{header}")
         for true_type in families:
             cells = "".join(
                 f"{weighted.get((true_type, p), Decimal(0)):>12.4f}"

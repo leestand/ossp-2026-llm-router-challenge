@@ -1,19 +1,19 @@
 # SPDX-FileCopyrightText: Copyright 2026 tonydabin
 # SPDX-License-Identifier: Apache-2.0
 
-"""우리 팀의 4단계 파이프라인 런타임 (Stage A-C, 순수 표준 라이브러리).
+"""우리 팀의 제출 라우터 런타임 (순수 표준 라이브러리).
 
-hash_regex.py(공식 baseline)의 artifact 포맷/λ-threshold 로직을 그대로 계승하되:
-  - Stage A: dense feature 14개 -> 15개 (format_spec 추가)
-  - Stage B+: 비용 head의 log-cost intercept에 이미 분위수 보정치가 가산된
-    artifact를 받는다 (보정은 학습 스크립트에서 완료, 런타임은 그대로 적용만)
-  - Stage C: select_models/fill_ax31_upgrades는 hash_regex와 동일 로직
-    (모델 독립적인 배치 Lagrangian 탐색이라 특징 차원과 무관 -- 다만 컨테이너가
-    src/만 복사하므로 baselines/에 의존하지 않도록 이 파일 안에 다시 구현)
+hash_regex.py(공식 baseline)의 artifact 포맷과 λ-threshold 탐색 구조를 계승한다.
 
-컨테이너 패키징 경고(REVIEW_GUIDE 참조): 이 파일은 src/ossp_router/ 안에 있어야
-하고, .dockerignore 허용목록에 새로 등록해야 이미지에 포함된다. 등록 전까지는
-로컬에서만 동작하고 컨테이너에서는 조용히 ImportError가 날 수 있다.
+  - 특징: dense feature 15개(format_spec 포함) + signed word 1/2-gram 해시 bin
+  - 비용 예측: 릿지 회귀 head. log-cost intercept에는 학습 단계에서 분위수
+    보정치가 이미 가산되어 있어 런타임은 그대로 적용만 한다.
+  - 선택: select_models/fill_ax31_upgrades는 hash_regex와 동일한 배치
+    Lagrangian 탐색. 컨테이너가 src/만 복사하므로 baselines/에 의존하지 않도록
+    이 파일 안에 독립 구현했다.
+
+주의: 컨테이너는 .dockerignore 허용목록 기준으로 파일을 복사하므로, 이 파일과
+내장 artifact는 허용목록에 있어야 한다 (tests/test_repository_policy.py가 검사).
 """
 
 from __future__ import annotations
@@ -55,32 +55,23 @@ DEFAULT_HASH_BINS = 256
 MIN_HASH_BINS = 16
 MAX_HASH_BINS = 16_384
 PREMIUM_AX31_FILL_SAFETY_RATIO = 0.65
-# 제출 경로의 모델 허용 정책. heuristic._TIER_ALLOWS_THINK와 premium에서 값이
-# 다른데, 중복이 아니라 설계 차이다. our_router는 문항 단위 선택이라 premium에서
-# think가 점수의 원천이며(dev 124개, 중첩 서브예산으로 방어), our_router는
-# heuristic.plan_models를 호출하지 않는다 -- 임포트하는 것은 특징 추출 함수뿐이다.
-#
-# 등급별 선택 가능 모델. axk1-think는 단일 문항 비용이 balanced 예산의 최대
-# 22.6%(n=868), 98.1%(n=200)를 차지해 작은 배치에서 예산 전체를 삼킬 수 있다
-# (notes/analysis/cowork/batch_size_sensitivity.py).
-#   balanced: 측정된 위험 감소(신뢰구간 비겹침) + 점수 +0.0046 -- think로 가던
-#             예산을 light->ax31 승격에 쓰는 편이 두 축 모두 낫다.
-#   fast:     위험 감소가 측정된 것이 아니라, 구성 의존 노출을 제거한 것이다.
-#             dev fast는 think를 0개 고르지만 train fast는 2개 고르며(노출의
-#             증거), fast는 배수 1.25로 가장 빡빡하고 가중치 0.4로 가장 크다.
-#             비용은 0 이하(dev 동일, train +0.00086).
-#   premium:  think가 점수의 원천이므로 유지.
+# 등급별 선택 가능 모델. fast/balanced는 axk1-think를 제외한다: 단일 문항
+# 비용이 평가 배치가 작을수록 예산에서 차지하는 비중이 커져(balanced 기준
+# n=868에서 22.6%, n=200에서 98.1%) 문항 하나가 예산 전체를 삼킬 수 있고,
+# 제외해도 점수 손실이 없었다. premium은 think가 점수의 원천이라 유지하되
+# 중첩 서브예산으로 방어한다. 기준선 라우터(heuristic._TIER_ALLOWS_THINK)와는
+# 별개의 정책이다. 근거: notes/OUR_ROUTER_PROGRESS.md §10,
+# notes/analysis/cowork/batch_size_sensitivity.py
 _TIER_ALLOWED_MODELS = {
     "fast": ("ax31-light", "ax31"),
     "balanced": ("ax31-light", "ax31"),
     "premium": MODEL_IDS,
 }
 SYMBOLIC_THINK_SUBBUDGET_SHRINK = 0.5
-# symbolic-math x axk1-think 후보군에만 적용하는 중첩 서브 예산 축소 계수.
-# B5 진단(전역 worst_ratio 스트레스)에서 symbolic-math가 axk1-think 비용을
-# 체계적으로 과소예측하는 것으로 나타나, 이 조합 내부에서만 별도의 작은
-# 예산 상한을 두고 가성비 순으로 재선별한다 (실험용 기본값, make_submission
-# 호출 시 symbolic_think_shrink_factor로 덮어쓸 수 있음).
+# premium에서 symbolic-math x axk1-think 조합에만 적용하는 중첩 서브예산 축소
+# 계수. 이 조합은 axk1-think 비용을 체계적으로 과소예측하는 것으로 확인되어,
+# 조합 내부에 별도의 작은 예산 상한을 두고 가성비 순으로 재선별한다.
+# make_submission의 symbolic_think_shrink_factor 인자로 조정할 수 있다.
 
 _FNV_OFFSET = 14_695_981_039_346_656_037
 _FNV_PRIME = 1_099_511_628_211
@@ -107,9 +98,9 @@ _SIMPLE_TRANSFORM = re.compile(
     r"요약|바꾸|번역|나열|추출|분류|판별)\b",
     re.IGNORECASE,
 )
-# 신규: 출력 형식을 명시적으로 요구하는지 (JSON/표/글머리기호/정확한 개수 등).
-# 이런 요구는 모델이 형식을 맞추느라 출력이 구조화되고 길이가 늘어나는 경향이
-# 있어, 비용 예측의 유용한 보조 신호로 봄.
+# 출력 형식을 명시적으로 요구하는 프롬프트(JSON/표/글머리 기호/정확한 개수 등)는
+# 형식을 맞추느라 출력이 구조화되고 길어지는 경향이 있어, 비용 예측의 보조
+# 신호로 쓴다.
 _FORMAT_SPEC = re.compile(
     r"\bJSON\b|\bmarkdown table\b|\bbullet points?\b|\bnumbered list\b|"
     r"\bexactly \d+\b|\bexactly [a-z]+ (?:items|words|sentences|lines)\b|"
@@ -153,15 +144,9 @@ class OurArtifact:
     policy_id: str
     policy_digest: str
     training_summary: Mapping[str, Any]
-    # 아이디어 ① 버킷 분류 헤드 (기존 log_cost_heads와 병존, cost_prediction_mode로 전환).
-    # 구버전 artifact(이 필드들이 없는 JSON)와 호환하기 위해 기본값을 둔다.
-    cost_prediction_mode: str = "ridge_regression"
-    cost_bucket_boundaries: Mapping[str, Tuple[float, ...]] = field(default_factory=dict)
-    cost_bucket_heads: Mapping[str, Tuple[LinearHead, ...]] = field(default_factory=dict)
-    cost_bucket_quantile: Mapping[str, float] = field(default_factory=dict)
-    # 아이디어 ② 순위학습 헤드 (pairwise ranking loss). Stage C에서 penalty 항의
-    # 정렬 기준으로만 쓰이고, 예산 총합 계산은 항상 log_cost_heads/버킷 절대값을
-    # 그대로 쓴다. 비어 있으면(기본값) 기존 동작과 완전히 동일.
+    # pairwise 순위학습 head. select_models에서 penalty 항의 정렬 기준으로만
+    # 쓰이고, 예산 총합 계산은 항상 log_cost_heads의 절대값 예측을 쓴다.
+    # 비어 있으면 순위 항목에도 비용 예측을 그대로 쓴다.
     rank_heads: Mapping[str, LinearHead] = field(default_factory=dict)
 
 
@@ -311,9 +296,9 @@ def parse_artifact(value: Any) -> OurArtifact:
         "tier_safety_ratios",
         "training_summary",
     )
-    bucket_fields = ("cost_bucket_boundaries", "cost_bucket_heads", "cost_bucket_quantile")
-    optional_fields = ("cost_prediction_mode", "rank_heads") + bucket_fields
-    _exact_keys(root, expected, "artifact", optional=optional_fields)
+    _exact_keys(
+        root, expected, "artifact", optional=("cost_prediction_mode", "rank_heads")
+    )
     if root["artifact_type"] != ARTIFACT_TYPE:
         raise ProtocolError("지원하지 않는 artifact_type입니다.")
     if (
@@ -364,51 +349,8 @@ def parse_artifact(value: Any) -> OurArtifact:
         raise ProtocolError("artifact.policy_sha256가 올바르지 않습니다.")
     training_summary = _object(root["training_summary"], "artifact.training_summary")
 
-    cost_prediction_mode = root.get("cost_prediction_mode", "ridge_regression")
-    if cost_prediction_mode not in ("ridge_regression", "bucket_classification"):
-        raise ProtocolError("artifact.cost_prediction_mode가 올바르지 않습니다.")
-    present_bucket_fields = [name for name in bucket_fields if name in root]
-    if present_bucket_fields and len(present_bucket_fields) != len(bucket_fields):
-        raise ProtocolError("artifact의 버킷 분류 필드는 셋이 함께 있어야 합니다.")
-    cost_bucket_boundaries: Dict[str, Tuple[float, ...]] = {}
-    cost_bucket_heads: Dict[str, Tuple[LinearHead, ...]] = {}
-    cost_bucket_quantile: Dict[str, float] = {}
-    if present_bucket_fields:
-        boundaries_raw = _object(root["cost_bucket_boundaries"], "artifact.cost_bucket_boundaries")
-        heads_raw = _object(root["cost_bucket_heads"], "artifact.cost_bucket_heads")
-        quantile_raw = _object(root["cost_bucket_quantile"], "artifact.cost_bucket_quantile")
-        if (
-            set(boundaries_raw) != set(MODEL_IDS)
-            or set(heads_raw) != set(MODEL_IDS)
-            or set(quantile_raw) != set(MODEL_IDS)
-        ):
-            raise ProtocolError("artifact 버킷 분류 필드의 모델 집합이 올바르지 않습니다.")
-        for model_id in MODEL_IDS:
-            boundary_list = boundaries_raw[model_id]
-            if not isinstance(boundary_list, list) or len(boundary_list) < 1:
-                raise ProtocolError(f"cost_bucket_boundaries.{model_id}가 올바르지 않습니다.")
-            boundaries = tuple(
-                _number(item, f"cost_bucket_boundaries.{model_id}[{index}]")
-                for index, item in enumerate(boundary_list)
-            )
-            n_buckets = len(boundaries) + 1
-            head_list = heads_raw[model_id]
-            if not isinstance(head_list, list) or len(head_list) != n_buckets:
-                raise ProtocolError(f"cost_bucket_heads.{model_id}의 버킷 수가 경계값과 다릅니다.")
-            cost_bucket_boundaries[model_id] = boundaries
-            cost_bucket_heads[model_id] = tuple(
-                _head(item, length, f"cost_bucket_heads.{model_id}[{index}]")
-                for index, item in enumerate(head_list)
-            )
-            cost_bucket_quantile[model_id] = _number(
-                quantile_raw[model_id], f"cost_bucket_quantile.{model_id}"
-            )
-        if any(not 0 < value < 1 for value in cost_bucket_quantile.values()):
-            raise ProtocolError("cost_bucket_quantile은 0과 1 사이여야 합니다.")
-    if cost_prediction_mode == "bucket_classification" and not cost_bucket_boundaries:
-        raise ProtocolError(
-            "cost_prediction_mode가 bucket_classification인데 버킷 분류 필드가 없습니다."
-        )
+    if root.get("cost_prediction_mode", "ridge_regression") != "ridge_regression":
+        raise ProtocolError("지원하지 않는 cost_prediction_mode입니다.")
 
     rank_heads: Dict[str, LinearHead] = {}
     if "rank_heads" in root:
@@ -436,10 +378,6 @@ def parse_artifact(value: Any) -> OurArtifact:
         policy_id=policy_id,
         policy_digest=policy_digest,
         training_summary=dict(training_summary),
-        cost_prediction_mode=cost_prediction_mode,
-        cost_bucket_boundaries=cost_bucket_boundaries,
-        cost_bucket_heads=cost_bucket_heads,
-        cost_bucket_quantile=cost_bucket_quantile,
         rank_heads=rank_heads,
     )
 
@@ -469,47 +407,9 @@ def _linear(head: LinearHead, values: Sequence[float]) -> float:
     )
 
 
-def _softmax(scores: Sequence[float]) -> Tuple[float, ...]:
-    top = max(scores)
-    exponentials = [math.exp(score - top) for score in scores]
-    total = math.fsum(exponentials)
-    return tuple(value / total for value in exponentials)
-
-
-def _bucket_representative_log_cost(index: int, boundaries: Sequence[float]) -> float:
-    """버킷 index의 대표 log-cost. 상한 경계를 쓰되, 최상위(폭주) 버킷은 경계가
-    없으므로 마지막 두 경계 간격만큼 한 번 더 외삽한다(과소추정 방지)."""
-    if index < len(boundaries):
-        return boundaries[index]
-    if len(boundaries) >= 2:
-        return boundaries[-1] + (boundaries[-1] - boundaries[-2])
-    return boundaries[-1]
-
-
-def _bucket_quantile_log_cost(
-    standardized: Sequence[float],
-    boundaries: Sequence[float],
-    heads: Sequence[LinearHead],
-    quantile: float,
-) -> float:
-    """버킷별 선형 head 점수에 softmax를 적용해 확률분포를 얻고, 누적확률이
-    quantile에 처음 도달하는 버킷의 대표값을 문항별 비용 분위수로 사용한다
-    (이산분포의 CDF 역함수와 동일한 원리)."""
-    logits = [_linear(head, standardized) for head in heads]
-    probabilities = _softmax(logits)
-    cumulative = 0.0
-    for index, probability in enumerate(probabilities):
-        cumulative += probability
-        if cumulative >= quantile:
-            return _bucket_representative_log_cost(index, boundaries)
-    return _bucket_representative_log_cost(len(probabilities) - 1, boundaries)
-
-
 def predict_episode(
     episode: Episode,
     artifact: OurArtifact,
-    *,
-    cost_prediction_mode: Optional[str] = None,
 ) -> Tuple[Mapping[str, float], Mapping[str, float]]:
     raw = raw_feature_vector(episode, artifact.hash_bins)
     standardized = tuple(
@@ -520,36 +420,14 @@ def predict_episode(
         model_id: min(1.0, max(0.0, _linear(artifact.score_heads[model_id], standardized)))
         for model_id in MODEL_IDS
     }
-    mode = cost_prediction_mode if cost_prediction_mode is not None else artifact.cost_prediction_mode
-    if mode == "bucket_classification":
-        if not artifact.cost_bucket_boundaries:
-            raise ProtocolError("artifact에 버킷 분류 데이터가 없어 bucket_classification을 쓸 수 없습니다.")
-        costs = {
-            model_id: math.exp(
-                min(
-                    50.0,
-                    max(
-                        -50.0,
-                        _bucket_quantile_log_cost(
-                            standardized,
-                            artifact.cost_bucket_boundaries[model_id],
-                            artifact.cost_bucket_heads[model_id],
-                            artifact.cost_bucket_quantile[model_id],
-                        ),
-                    ),
-                )
-            )
-            for model_id in MODEL_IDS
-        }
-    else:
-        # log_cost_heads의 intercept에는 학습 단계에서 이미 분위수 보정치(Stage B+)가
-        # 가산되어 있음 -- 런타임은 그대로 exp()만 적용
-        costs = {
-            model_id: math.exp(
-                min(50.0, max(-50.0, _linear(artifact.log_cost_heads[model_id], standardized)))
-            )
-            for model_id in MODEL_IDS
-        }
+    # log_cost_heads의 intercept에는 학습 단계에서 분위수 보정치가 이미 가산되어
+    # 있으므로 런타임은 exp()만 적용한다.
+    costs = {
+        model_id: math.exp(
+            min(50.0, max(-50.0, _linear(artifact.log_cost_heads[model_id], standardized)))
+        )
+        for model_id in MODEL_IDS
+    }
     light = costs[MODEL_IDS[0]]
     costs[MODEL_IDS[1]] = max(costs[MODEL_IDS[1]], light * (1.0 + 1e-12))
     costs[MODEL_IDS[2]] = max(costs[MODEL_IDS[2]], costs[MODEL_IDS[1]] * (1.0 + 1e-12))
@@ -557,11 +435,11 @@ def predict_episode(
 
 
 def predict_rank_scores(episode: Episode, artifact: OurArtifact) -> Mapping[str, float]:
-    """아이디어 ② 순위학습 점수. 학습 단계에서 각 모델의 head를 그 모델의
-    실제 log-cost 분포(평균/표준편차)에 아핀 보정해뒀으므로, 여기서도
-    log_cost_heads와 동일하게 exp()를 적용해야 light/ax31/think 세 모델의
-    점수가 서로 비교 가능한(costs와 같은 절대 단위) 스케일이 된다. 보정은
-    단조변환이라 pairwise 학습이 준 순서 자체는 그대로 보존된다."""
+    """순위학습 점수 예측. 학습 단계에서 각 모델의 head를 그 모델의 실제
+    log-cost 분포(평균/표준편차)에 아핀 보정해뒀으므로, 여기서도
+    log_cost_heads와 동일하게 exp()를 적용하면 세 모델의 점수가 costs와 같은
+    절대 단위에서 비교 가능해진다. 보정은 단조변환이라 pairwise 학습이 정한
+    순서는 그대로 보존된다."""
     if not artifact.rank_heads:
         raise ProtocolError("artifact에 순위학습 head가 없어 predict_rank_scores를 쓸 수 없습니다.")
     raw = raw_feature_vector(episode, artifact.hash_bins)
@@ -577,7 +455,38 @@ def predict_rank_scores(episode: Episode, artifact: OurArtifact) -> Mapping[str,
     }
 
 
-# --- Stage C: 배치 Lagrangian 선택 (hash_regex와 동일 로직, 독립 구현) --------
+# --- 배치 Lagrangian 선택 (hash_regex와 동일 로직, 독립 구현) -----------------
+
+# penalty 이분탐색 파라미터: 상한 배증 한계와 고정 반복 횟수.
+_PENALTY_UPPER_BOUND = 2**60
+_BISECTION_STEPS = 80
+
+
+def _minimize_penalty(choose, cap: float):
+    """choose(penalty)의 총 예측비용이 cap 이하가 되는 최소 penalty를 찾는다.
+
+    penalty=0에서 시작해 cap을 넘으면 상한을 배증하며 구간을 잡고, 고정 횟수의
+    이분탐색으로 좁힌다. 탐색이 끝나도 cap을 넘으면 마지막 결과를 그대로
+    반환하며, 그 경우의 폴백은 호출부가 결정한다.
+    """
+    selected, total = choose(0.0)
+    if total <= cap:
+        return selected, total
+    low, high = 0.0, 1.0
+    selected, total = choose(high)
+    while total > cap and high < _PENALTY_UPPER_BOUND:
+        low, high = high, high * 2.0
+        selected, total = choose(high)
+    for _ in range(_BISECTION_STEPS):
+        middle = (low + high) / 2.0
+        candidate, candidate_total = choose(middle)
+        if candidate_total <= cap:
+            high = middle
+            selected, total = candidate, candidate_total
+        else:
+            low = middle
+    return selected, total
+
 
 def select_models(
     predicted_scores: Sequence[Mapping[str, float]],
@@ -588,10 +497,11 @@ def select_models(
     predicted_rank_scores: Optional[Sequence[Mapping[str, float]]] = None,
     allowed_models: Optional[Sequence[str]] = None,
 ) -> Tuple[Tuple[str, ...], float]:
-    """아이디어 ② 순위학습: predicted_rank_scores를 주면 문항별 모델 선택
-    기준(penalty 항)만 순위 점수로 바꾸고, 예산 총합/cap 계산은 항상
-    predicted_costs(절대값 예측)를 그대로 쓴다 -- 생략 시 기존 동작과 완전히
-    동일(순위 항목도 costs를 그대로 사용)."""
+    """배치 Lagrangian 모델 선택.
+
+    predicted_rank_scores를 주면 문항별 선택 기준(penalty 항)만 순위 점수로
+    바꾸고, 예산 총합과 cap 계산은 항상 predicted_costs(절대값 예측)를 쓴다.
+    생략하면 순위 항목에도 predicted_costs를 그대로 쓴다."""
     if len(predicted_scores) != len(predicted_costs) or not predicted_scores:
         raise ValueError("예측 score와 cost는 같은 길이의 비어 있지 않은 배열이어야 합니다.")
     if predicted_rank_scores is not None and len(predicted_rank_scores) != len(predicted_scores):
@@ -600,9 +510,8 @@ def select_models(
     effective_ratio = max(1.0, budget_multiplier * safety_ratio)
     cap = light_total * effective_ratio
     ranking_rows = predicted_rank_scores if predicted_rank_scores is not None else predicted_costs
-    # 등급별 후보 축소(allowed_models). 생략하면 기존 동작과 완전히 동일하다.
-    # 타이브레이크는 후보 목록이 아니라 MODEL_IDS 기준을 유지해야 후보를 줄여도
-    # 남은 모델 사이의 우선순위가 변하지 않는다.
+    # 등급별 후보 축소. 타이브레이크는 후보 목록이 아니라 MODEL_IDS 순서를
+    # 기준으로 유지해, 후보를 줄여도 남은 모델 간 우선순위가 변하지 않는다.
     candidates = MODEL_IDS if allowed_models is None else tuple(allowed_models)
     if not candidates or any(model_id not in MODEL_IDS for model_id in candidates):
         raise ValueError("allowed_models는 MODEL_IDS의 비어 있지 않은 부분집합이어야 합니다.")
@@ -623,21 +532,7 @@ def select_models(
         total = math.fsum(costs[m] for costs, m in zip(predicted_costs, selected))
         return tuple(selected), total
 
-    selected, total = choose(0.0)
-    if total > cap:
-        low, high = 0.0, 1.0
-        selected, total = choose(high)
-        while total > cap and high < 2**60:
-            low, high = high, high * 2.0
-            selected, total = choose(high)
-        for _ in range(80):
-            middle = (low + high) / 2.0
-            candidate, candidate_total = choose(middle)
-            if candidate_total <= cap:
-                high = middle
-                selected, total = candidate, candidate_total
-            else:
-                low = middle
+    selected, total = _minimize_penalty(choose, cap)
     if total > cap:
         selected = tuple(MODEL_IDS[0] for _ in predicted_scores)
         total = light_total
@@ -685,21 +580,7 @@ def fill_ax31_upgrades(
         total = math.fsum(costs[m] for costs, m in zip(predicted_costs, filled))
         return tuple(filled), total
 
-    filled, total = choose(0.0)
-    if total > cap:
-        low, high = 0.0, 1.0
-        filled, total = choose(high)
-        while total > cap and high < 2**60:
-            low, high = high, high * 2.0
-            filled, total = choose(high)
-        for _ in range(80):
-            middle = (low + high) / 2.0
-            candidate, candidate_total = choose(middle)
-            if candidate_total <= cap:
-                high = middle
-                filled, total = candidate, candidate_total
-            else:
-                low = middle
+    filled, total = _minimize_penalty(choose, cap)
     if total > cap:
         return tuple(selected), current_total / light_total
     return filled, total / light_total
@@ -713,11 +594,11 @@ def _shrink_symbolic_think_subset(
     shrink_factor: float,
     light_total: float,
 ) -> Tuple[str, ...]:
-    """symbolic-math x axk1-think 후보 집합에만 적용하는 중첩 서브 예산
-    재선택. select_models/fill_ax31_upgrades와 동일한 이분탐색 구조를 이
-    부분집합에만 적용해, 각 문항의 (예측점수, 예측비용) 값만으로 정렬되는
-    order-invariant 축소를 수행한다 (입력 순서와 무관, 셔플해도 결과 동일).
-    서브 예산 = 이 집합이 현재 쓰는 예측비용 합 x shrink_factor."""
+    """premium의 symbolic-math x axk1-think 선택 집합에만 적용하는 중첩
+    서브예산 재선별. select_models와 같은 이분탐색 구조를 이 부분집합에만
+    적용하며, 각 문항의 (예측점수, 예측비용) 값만으로 판정하므로 입력 순서와
+    무관하다(셔플해도 결과 동일). 서브예산 = 이 집합이 현재 쓰는 예측비용 합
+    x shrink_factor."""
 
     result = list(selected)
     if not subset_indices:
@@ -739,21 +620,7 @@ def _shrink_symbolic_think_subset(
         total = math.fsum(predicted_costs[i][think_id] for i in kept)
         return kept, total
 
-    kept, total = choose(0.0)
-    if total > cap:
-        low, high = 0.0, 1.0
-        kept, total = choose(high)
-        while total > cap and high < 2**60:
-            low, high = high, high * 2.0
-            kept, total = choose(high)
-        for _ in range(80):
-            middle = (low + high) / 2.0
-            candidate_kept, candidate_total = choose(middle)
-            if candidate_total <= cap:
-                high = middle
-                kept, total = candidate_kept, candidate_total
-            else:
-                low = middle
+    kept, total = _minimize_penalty(choose, cap)
     if total > cap:
         kept = []
 
@@ -771,7 +638,6 @@ def make_submission(
     tier: str,
     *,
     symbolic_think_shrink_factor: float = SYMBOLIC_THINK_SUBBUDGET_SHRINK,
-    cost_prediction_mode: Optional[str] = None,
     use_rank_scores: Optional[bool] = None,
 ) -> RoutingPlan:
     if inputs.schema_version != policy.schema_version:
@@ -783,15 +649,11 @@ def make_submission(
     if artifact.policy_digest != policy_sha256(policy):
         raise ProtocolError("artifact와 현재 정책의 SHA-256이 다릅니다.")
     predictions = [
-        predict_episode(episode, artifact, cost_prediction_mode=cost_prediction_mode)
-        for episode in inputs.episodes
+        predict_episode(episode, artifact) for episode in inputs.episodes
     ]
     scores = [item[0] for item in predictions]
     costs = [item[1] for item in predictions]
-    # 아이디어 ② 순위학습: 명시적으로 지정하지 않으면 artifact에 rank_heads가
-    # 있는지로 자동 판단한다 (cost_prediction_mode와 동일한 패턴) -- 그래야
-    # 컨테이너/CLI처럼 이 인자를 넘기지 않는 호출부에서도 채택된 artifact의
-    # 순위학습 head가 실제로 쓰인다.
+    # 기본값: artifact에 rank_heads가 있으면 순위학습을 사용한다.
     resolved_use_rank_scores = use_rank_scores if use_rank_scores is not None else bool(artifact.rank_heads)
     rank_scores = None
     if resolved_use_rank_scores:
@@ -812,8 +674,8 @@ def make_submission(
             budget_multiplier=float(policy.tiers[tier].budget_multiplier),
             safety_ratio=fill_safety,
         )
-        # symbolic-math x axk1-think 후보군에만 중첩 서브 예산을 적용해
-        # 가성비가 낮은 문항만 ax31로 되돌린다 (B5 진단 결과 대응).
+        # symbolic-math x axk1-think 선택분에만 중첩 서브예산을 적용해
+        # 가성비가 낮은 문항만 ax31로 되돌린다.
         light_total = math.fsum(row[MODEL_IDS[0]] for row in costs)
         subset_indices = [
             index
@@ -824,7 +686,7 @@ def make_submission(
             selected, scores, costs, subset_indices,
             symbolic_think_shrink_factor, light_total,
         )
-        # 절약된 예산을 다른 문항의 light->ax31 승격에 재사용
+        # 절약된 예산은 다른 문항의 light->ax31 승격에 재사용한다.
         selected, ratio = fill_ax31_upgrades(
             selected, scores, costs,
             budget_multiplier=float(policy.tiers[tier].budget_multiplier),

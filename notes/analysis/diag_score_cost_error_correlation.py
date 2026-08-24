@@ -8,9 +8,8 @@
 현재 프로덕션 artifact(순위학습 채택본, ridge_regression 절대비용 예측 기준)
 로 Train 전체를 검사.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_score_cost_error_correlation.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_score_cost_error_correlation.py
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))
@@ -94,7 +93,7 @@ def main() -> int:
 
     # 문항별 예측(ridge_regression 절대비용 기준 -- 현재 프로덕션이 예산 계산에 실제 쓰는 값)
     predictions = {
-        ep.episode_id: our_router.predict_episode(ep, artifact, cost_prediction_mode="ridge_regression")
+        ep.episode_id: our_router.predict_episode(ep, artifact)
         for ep in inputs.episodes
     }
 

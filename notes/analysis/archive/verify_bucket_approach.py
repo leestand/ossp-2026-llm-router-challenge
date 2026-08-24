@@ -6,9 +6,8 @@
 전 조합에 대해 Train/Dev self-check을 비교하고, 셔플 감사와 B2/B5 스트레스를
 재실행한다. (B3/B4는 재학습이 필요해 별도 스크립트 verify_bucket_stress_refit.py로 분리)
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\verify_bucket_approach.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/verify_bucket_approach.py
 """
 
 from __future__ import annotations

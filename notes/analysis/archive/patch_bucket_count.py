@@ -9,9 +9,8 @@ tier_safety_ratios 등은 전부 재사용하고, cost_bucket_boundaries/heads�
 (안전계수는 릿지 log-cost 예측만 사용) 5/8분위마다 몇 시간짜리 재학습을 반복할
 필요가 없다 -- 릿지 fit + 버킷 head fit만 다시 하면 수 초 내 끝난다.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\patch_bucket_count.py \
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/patch_bucket_count.py \
     --base build/our-router/bucket-experiment/10buckets/artifact.json \
     --n-buckets 5 \
     --output build/our-router/bucket-experiment/5buckets/artifact.json

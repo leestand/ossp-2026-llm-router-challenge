@@ -4,7 +4,7 @@
 """대상 아티팩트: challenger/ridge-lagrangian-pipeline 기준으로 작성됨.
 방법론 근거 자료이며 현행 아티팩트 값의 재현용이 아니다."""
 
-import json, sys, math, numpy as np
+import json, sys, numpy as np
 sys.path.insert(0,'src')
 from ossp_router.protocol import parse_input
 from ossp_router import our_router as R
@@ -55,7 +55,7 @@ print(f"{'Ridge 271 (재현)':38s} {final(P,PCdv):10.4f} {mae(P):9.4f}")
 v=TfidfVectorizer(analyzer='char_wb',ngram_range=(2,4),min_df=2,max_features=40000,sublinear_tf=True)
 A=v.fit_transform(ttr); B=v.transform(tdv)
 P2=np.column_stack([Ridge(alpha=1.0).fit(A,Str[:,j]).predict(B) for j in range(3)])
-print(f"{'TF-IDF char(2-5) + Ridge':38s} {final(P2,PCdv):10.4f} {mae(P2):9.4f}")
+print(f"{'TF-IDF char(2-4) + Ridge':38s} {final(P2,PCdv):10.4f} {mae(P2):9.4f}")
 # 결합
 import scipy.sparse as sp
 A2=sp.hstack([A,sp.csr_matrix(Ztr)]).tocsr(); B2=sp.hstack([B,sp.csr_matrix(Zdv)]).tocsr()

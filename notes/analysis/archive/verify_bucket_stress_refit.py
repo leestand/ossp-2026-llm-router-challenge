@@ -13,9 +13,8 @@ B4(leave-tail-out) 스트레스를 ridge_regression vs bucket_classification(10�
 기존 stress39_our_router_check.py를 수정하지 않고, 그 모듈의 헬퍼를 그대로
 불러와 재사용한다 (fit_and_calibrate만 이 파일에서 버킷 지원 버전으로 확장).
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\verify_bucket_stress_refit.py \
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/verify_bucket_stress_refit.py \
     --n-bootstrap 100 --grid-size 11
 """
 

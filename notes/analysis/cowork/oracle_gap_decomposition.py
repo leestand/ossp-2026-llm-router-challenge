@@ -4,7 +4,7 @@
 """대상 아티팩트: challenger/ridge-lagrangian-pipeline 기준으로 작성됨.
 방법론 근거 자료이며 현행 아티팩트 값의 재현용이 아니다."""
 
-import json, sys, math, numpy as np
+import json, sys, numpy as np
 sys.path.insert(0,'src')
 from ossp_router.protocol import parse_input, load_bundled_policy
 from ossp_router import our_router as R

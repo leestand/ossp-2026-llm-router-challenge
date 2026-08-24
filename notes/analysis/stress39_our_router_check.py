@@ -9,17 +9,16 @@
    tau quantile을 log-cost intercept에 가산)까지 수행한다.
 
    해상도 경고: 재학습 20회 x 등급3 x grid x bootstrap 만큼 select_models가
-   호출된다. 어제 2000x61 단일 실행이 8시간 걸렸으므로, 기본값을 훨씬 낮게
+   호출된다. 2000x61 전수 실행은 약 8시간이 걸리므로, 기본값을 훨씬 낮게
    잡았다 (n_bootstrap=100, grid_size=11 -> 약 20x3x11x100=66,000회, 대략
    1.5시간 내외 예상). 처음엔 --n-bootstrap 20 --grid-size 5로 아주 작게
    먼저 돌려 끝까지 오류 없이 실행되는지부터 확인할 것.
 
 실행 예 (PowerShell):
-  $env:PYTHONPATH = "src"
-  python notes/analysis/stress39_our_router_check.py `
-    --train-input data/train/inputs-base.json `
-    --train-outcomes data/train/outcomes.json `
-    --artifact build/our-router/artifact.json `
+  python notes/analysis/stress39_our_router_check.py \
+    --train-input data/train/inputs-base.json \
+    --train-outcomes data/train/outcomes.json \
+    --artifact build/our-router/artifact.json \
     --n-bootstrap 100 --grid-size 11
 """
 

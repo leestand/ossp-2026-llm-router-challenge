@@ -25,10 +25,10 @@
 
 실행 예 (PowerShell):
   $env:PYTHONPATH = "src;baselines"
-  python notes/analysis/stress39_hashregex_check.py `
-    --train-input data/train/inputs-base.json `
-    --train-outcomes data/train/outcomes.json `
-    --artifact baselines/hash-regex-public.v1.json `
+  python notes/analysis/stress39_hashregex_check.py \
+    --train-input data/train/inputs-base.json \
+    --train-outcomes data/train/outcomes.json \
+    --artifact baselines/hash-regex-public.v1.json \
     --n-bootstrap 300 --grid-size 21
 """
 
@@ -46,7 +46,6 @@ import hash_regex
 import train_hash_regex
 from ossp_router import heuristic
 from ossp_router.protocol import (
-    Episode,
     InputBatch,
     Outcome,
     OutcomeBatch,

@@ -6,13 +6,10 @@
    그리고 canonical 정책이 symbolic-math x axk1-think 조합을 실제로 얼마나
    승격시키는지(노출량) 확인한다.
 
-   재학습 없음 -- build/our-router/artifact.json을 그대로 사용.
-   기존 our_router.py / train_our_router.py / stress39_our_router_check.py /
-   diag_type_quantile_effect.py는 전혀 수정하지 않는다.
+   재학습 없이 build/our-router/artifact.json을 그대로 사용한다 (읽기 전용 진단).
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_b5_outlier_shape.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_b5_outlier_shape.py
 """
 
 from __future__ import annotations

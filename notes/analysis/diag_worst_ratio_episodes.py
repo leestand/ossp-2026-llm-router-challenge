@@ -5,12 +5,10 @@
 
 data/train/inputs-base.json + outcomes.json + build/our-router/artifact.json을
 읽어서, 문항별 (실제비용 / 예측비용) 비율을 ax31, axk1-think 모델별로 계산하고
-비율 상위 10개씩을 출력한다. 재사용 목적이 아닌 1회성 스크립트이며 기존
-our_router.py / train_our_router.py는 전혀 수정하지 않는다.
+비율 상위 10개씩을 출력한다. 읽기 전용 진단 스크립트다.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_worst_ratio_episodes.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_worst_ratio_episodes.py
 """
 
 from __future__ import annotations

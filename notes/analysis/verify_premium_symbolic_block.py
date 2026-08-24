@@ -12,24 +12,22 @@
    2) Train: 차단 전(old) vs 후(new) Premium 비교 -- quality/budget 손익
    3) B5(동시 극단값)를 새 Premium 선택으로 재계산
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\verify_premium_symbolic_block.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/verify_premium_symbolic_block.py
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))
 import train_our_router  # noqa: E402  (동일 폴더 학습 스크립트의 outcomes 필터 재사용)
 
-from ossp_router import heuristic, our_router  # noqa: E402
+from ossp_router import our_router  # noqa: E402
 from ossp_router.protocol import (  # noqa: E402
-    MODEL_IDS,
     TIERS,
     Decision,
     Submission,

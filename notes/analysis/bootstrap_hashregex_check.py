@@ -12,12 +12,12 @@
 
    실행 예:
    $env:PYTHONPATH = "src;baselines"
-   python notes/analysis/bootstrap_hashregex_check.py `
-     --dev-input data/dev/inputs-base.json `
-     --dev-outcomes data/dev/outcomes.json `
-     --artifact baselines/hash-regex-public.v1.json `
-     --n-bootstrap 2000 `
-     --percentile 95 `
+   python notes/analysis/bootstrap_hashregex_check.py \
+     --dev-input data/dev/inputs-base.json \
+     --dev-outcomes data/dev/outcomes.json \
+     --artifact baselines/hash-regex-public.v1.json \
+     --n-bootstrap 2000 \
+     --percentile 95 \
      --target-fraction 0.90
 """
 

@@ -1,14 +1,13 @@
 # SPDX-FileCopyrightText: Copyright 2026 tonydabin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Phase 2 부가 진단: 순위학습(아이디어 ②) 예측 순위가 실제 비용 순위와
+"""순위학습 head의 예측 순위가 실제 비용 순위와
 얼마나 가까운지, 특히 극단값 문항(dev-0678, train-1754 등)에서 기존 릿지
 회귀보다 안정적인지 확인한다. Spearman 순위상관 + 상위 5% 재현율을 릿지와
-나란히 비교. 진단 전용 -- artifact/코드 변경 없음.
+나란히 비교하는 읽기 전용 진단.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_rank_extreme_values.py \
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_rank_extreme_values.py \
     --artifact build/our-router/phase2-rank-retest/artifact.json
 """
 
@@ -17,11 +16,10 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))
-import train_our_router as tor  # noqa: E402
 
 from ossp_router import our_router  # noqa: E402
 from ossp_router.protocol import MODEL_IDS, load_bundled_policy, load_input, load_outcomes  # noqa: E402
@@ -105,7 +103,7 @@ def main() -> int:
         for episode in inputs.episodes:
             outcome = outcome_index[(episode.episode_id, model_id)]
             actual_costs.append(episode_cost(outcome, policy))
-            _s, ridge_pred = our_router.predict_episode(episode, artifact, cost_prediction_mode="ridge_regression")
+            _s, ridge_pred = our_router.predict_episode(episode, artifact)
             ridge_costs.append(ridge_pred[model_id])
             rank_pred = our_router.predict_rank_scores(episode, artifact)
             rank_costs.append(rank_pred[model_id])

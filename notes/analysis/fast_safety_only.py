@@ -6,12 +6,10 @@
    재탐색한다. balanced/premium은 아예 실행하지 않는다.
 
    train_our_router.py의 릿지 재적합/alpha 선택/분위수 보정 재계산을 전부
-   생략하고 predict_episode()로 예측만 재사용하므로 수 분 내 완료되어야
-   정상이다. train_our_router.py/our_router.py는 수정하지 않는다.
+   생략하고 predict_episode()로 예측만 재사용하므로 수 분 내에 완료된다.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\fast_safety_only.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/fast_safety_only.py
 """
 
 from __future__ import annotations
@@ -79,7 +77,7 @@ def main() -> int:
     print(f"[진행] 탐색 완료 (경과 {time.time() - start:.1f}s)")
 
     minimum = GRID_LOW  # 이 실험 범위에서의 최솟값
-    print(f"\n=== 결과 ===")
+    print("\n=== 결과 ===")
     print(f"채택된 fast 안전계수 = {safety_ratio:.6f}")
     print(f"0.8(=light 전용 최솟값)보다 큰가? {'예' if safety_ratio > minimum + 1e-9 else '아니오 (그리드 끝으로 수렴)'}")
 

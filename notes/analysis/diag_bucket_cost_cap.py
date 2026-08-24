@@ -11,9 +11,8 @@
      실제 비용오차비율 중앙값
   4) dev-0678, train-1754가 각 cap 기준에서 걸러지는지
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_bucket_cost_cap.py --input data/train/inputs-base.json --outcomes data/train/outcomes.json
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_bucket_cost_cap.py --input data/train/inputs-base.json --outcomes data/train/outcomes.json
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "notes" / "analysis"))
@@ -67,7 +66,7 @@ def main() -> int:
     outcome_index = {(o.episode_id, o.model_id): o for o in outcomes.outcomes}
 
     predictions = {
-        ep.episode_id: our_router.predict_episode(ep, artifact, cost_prediction_mode="ridge_regression")
+        ep.episode_id: our_router.predict_episode(ep, artifact)
         for ep in inputs.episodes
     }
     light_id = policy.light_model_id
@@ -125,7 +124,7 @@ def main() -> int:
         print(f"       Spearman(비용오차비율, 예산비중) = {spearman:+.4f}")
 
         # 3) cap 후보별 제외 문항 수 + 제외 문항의 실제 비용오차비율 중앙값
-        print(f"  [3] cap 후보 적용 시:")
+        print("  [3] cap 후보 적용 시:")
         for frac in CAP_FRACTIONS:
             cap_value = tier_budget * frac
             excluded = [eid for eid, model_id in upgraded if predictions[eid][1][model_id] > cap_value]
@@ -142,7 +141,7 @@ def main() -> int:
             model_id = model_by_id.get(eid)
             print(f"\n  [4] [{eid}] 이 등급에서 선택된 모델={model_id} (알려진 극단값 모델={target_model})")
             if model_id == light_id:
-                print(f"       -> light로 선택되어 승격 대상 아님 (cap과 무관)")
+                print("       -> light로 선택되어 승격 대상 아님 (cap과 무관)")
                 continue
             predicted_cost = predictions[eid][1][model_id]
             share = budget_shares[eid]

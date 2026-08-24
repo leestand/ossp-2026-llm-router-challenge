@@ -57,7 +57,7 @@ import math
 import random
 from dataclasses import replace
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Sequence, Tuple
 
 from ossp_router import heuristic, our_router
 from ossp_router.protocol import (
@@ -288,9 +288,8 @@ def main() -> int:
     artifact = replace(artifact, tier_safety_ratios=injected)
 
     print(f"아티팩트: {args.artifact}")
-    print(f"안전계수(주입 후): " + ", ".join(f"{t}={injected[t]:.6f}" for t in TIERS))
-    print(f"cost_prediction_mode={artifact.cost_prediction_mode}, "
-          f"rank_heads={'있음' if artifact.rank_heads else '없음'}")
+    print("안전계수(주입 후): " + ", ".join(f"{t}={injected[t]:.6f}" for t in TIERS))
+    print(f"rank_heads={'있음' if artifact.rank_heads else '없음'}")
     if not artifact.rank_heads:
         raise SystemExit(
             "이 아티팩트에는 rank_heads가 없습니다. 순위학습이 꺼진 상태를 검증하게 되므로 중단합니다."
@@ -421,7 +420,7 @@ def main() -> int:
     diag_failed = [r for r in diagnostic if not r["budget_passed"]]
 
     print("\n=== 총괄" + (f" {args.label}" if args.label else "") + " ===")
-    print(f"안전계수: " + ", ".join(f"{t}={injected[t]:.6f}" for t in TIERS))
+    print("안전계수: " + ", ".join(f"{t}={injected[t]:.6f}" for t in TIERS))
     print(f"[채택 기준] 본 시나리오 {len(core)}건 중 초과 {len(core_failed)}건, "
           f"5%p 미만 여유(근접) {len(core_near)}건")
     print(f"[참고] {SIMULTANEOUS_PREFIX} {len(diagnostic)}건 중 초과 {len(diag_failed)}건 "

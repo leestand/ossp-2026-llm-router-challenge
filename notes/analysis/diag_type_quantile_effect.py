@@ -11,9 +11,8 @@
    기존 our_router.py / train_our_router.py / stress39_our_router_check.py는
    전혀 수정하지 않는다.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\diag_type_quantile_effect.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/diag_type_quantile_effect.py
 """
 
 from __future__ import annotations

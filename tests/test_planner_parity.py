@@ -13,7 +13,6 @@ vectors prompt by prompt.
 
 from __future__ import annotations
 
-import json
 import pathlib
 import unittest
 from decimal import Decimal

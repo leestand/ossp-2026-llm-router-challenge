@@ -602,3 +602,36 @@ score_heads / log_cost_heads / rank_heads / cost_bucket_heads / feature_mean /
 feature_scale / cost_quantile_offsets / policy_sha256 / hash_bins /
 dense_feature_names는 전부 무변경이다. 재학습은 하지 않았다.
 백업: `build/our-router/backup-before-0.77/`.
+
+## 11. 제출 전 저장소 정리 — 폐기 실험 제거·주석 정리 (2026-08-24)
+
+산출물(문항별 선택)이 바뀌지 않는 범위에서 저장소를 정리했다.
+
+### 11.1 변경 내역
+
+1. **버킷 분류(§5.1 폐기) 잔재 제거.** `our_router.py`의 버킷 예측 분기·파싱
+   코드와 `predict_episode`/`make_submission`의 `cost_prediction_mode` 실험용
+   인자, `train_our_router.py`의 버킷 학습 코드, 내장 artifact의
+   `cost_bucket_*` 3필드(약 186KB — 파일의 절반)를 제거했다. artifact의
+   `training_summary`는 이력 보존을 위해 그대로 두었다. 관련 실험 스크립트
+   5종은 `notes/analysis/archive/`로 이동 (제거 이전 커밋에서만 실행됨).
+2. **이분탐색 헬퍼 통합.** `select_models`/`fill_ax31_upgrades`/
+   `_shrink_symbolic_think_subset`에 3중 복제돼 있던 penalty 이분탐색 루프를
+   `_minimize_penalty()` 하나로 추출하고 상수를 명명했다
+   (`_PENALTY_UPPER_BOUND`, `_BISECTION_STEPS`). 연산 순서는 동일하다.
+3. **주석 정리.** 세션 이력·실험 번호("아이디어 ①/②")·커밋 해시를 서술하던
+   주석을 코드의 현재 상태를 설명하는 형태로 정리했고, 실행 예시를 POSIX로
+   통일했다. `confusion_cost.py`의 Python 3.12 전용 f-string 문법(3.9~3.11에서
+   SyntaxError)을 수정했다.
+4. **`notes/analysis/README.md` 색인 신설.** 문서에서 참조되지 않던 스크립트
+   포함 전체 스크립트의 역할을 색인화했다.
+
+### 11.2 검증
+
+- **결정 벡터 불변**: train 1,736 / dev 868 문항 × 3등급(총 6개 산출물)을
+  변경 전후로 생성해 **바이트 단위 동일**함을 확인했다
+  (`predicted_budget_ratio`도 소수점 6자리까지 전부 동일).
+- artifact 변경은 `cost_bucket_boundaries`/`cost_bucket_heads`/
+  `cost_bucket_quantile` 3필드 삭제뿐이다 (diff 8,328줄 전부 삭제,
+  다른 값 무변경).
+- 단위 테스트와 ruff 결과는 변경 전과 동일 기준으로 통과.

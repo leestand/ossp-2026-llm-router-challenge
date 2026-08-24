@@ -8,9 +8,8 @@
    (건드리지 않음), fast만 select_models(safety_ratio=0.846667)로 직접
    선택해 Submission을 구성한다.
 
-실행 (PowerShell, 저장소 루트에서):
-  $env:PYTHONPATH = "src"
-  .venv\\Scripts\\python.exe notes\\analysis\\verify_fast_midpoint.py
+실행 (저장소 루트에서):
+  PYTHONPATH=src python3 notes/analysis/verify_fast_midpoint.py
 """
 
 from __future__ import annotations

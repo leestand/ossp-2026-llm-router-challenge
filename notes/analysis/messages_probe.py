@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
-"""messages형 입력에 대한 분류 견고성 진단 — 진단만. 코드는 수정하지 않는다.
+"""messages형 입력에 대한 분류 견고성 진단 (읽기 전용).
 
 공개 train/dev는 100% prompt형이므로, prompt형을 messages형으로 합성 변환해
 분류 결과가 어떻게 흔들리는지 잰다. 라우터는 `episode_text()`가 role을 버리고
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from preregistered_ab import TIERS, install_shipped, load_rows, run_batch
 
-from ossp_router.heuristic import classify_main_type, group_key
+from ossp_router.heuristic import classify_main_type
 
 ROOT = Path(__file__).resolve().parents[2]
 
