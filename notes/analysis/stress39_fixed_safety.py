@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 tonydabin
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
 """stress39_our_router_check.py의 '안전계수 고정 + 순위학습 반영' 변형본.

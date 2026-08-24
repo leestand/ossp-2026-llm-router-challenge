@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 tonydabin
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
 """1회성 검증: our_router.py의 Premium 전용 symbolic-math->axk1-think 차단

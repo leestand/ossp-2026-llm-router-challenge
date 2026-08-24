@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 tonydabin
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
 """1회성 진단: B5(동시 극단값)의 "max" 근거가 단일 이상치인지, 두꺼운 꼬리인지

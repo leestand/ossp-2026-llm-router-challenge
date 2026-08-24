@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 tonydabin
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
 """2-a 단계: 재학습/채점 없이, diag_bucket_classification.py와 동일한 OOF

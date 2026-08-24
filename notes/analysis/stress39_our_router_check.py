@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 tonydabin
+# SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
 """our_router 파이프라인(15차원 dense + 분위수 비용보정 + bootstrap 안전마진)에
