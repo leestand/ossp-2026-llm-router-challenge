@@ -14,6 +14,7 @@ import secrets
 import signal
 import stat
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -1035,10 +1036,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         digest = write_image_size_evidence(args.output, evidence)
     except ImagePreflightRejected as exc:
-        print(f"ERROR: {exc}", file=os.sys.stderr)
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 6
     except (InfrastructureUnavailable, OSError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=os.sys.stderr)
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 4
     print(f"OK: image size evidence sha256:{digest}")
     return 0

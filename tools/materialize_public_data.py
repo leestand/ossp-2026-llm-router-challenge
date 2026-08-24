@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -321,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
             fetch=not args.offline,
         )
     except (MaterializationError, FETCH.SourceFetchError) as exc:
-        print(f"error: {exc}", file=os.sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     for split, destination, count in results:
         print(f"{split}: {count} episodes: {destination}")
