@@ -68,10 +68,10 @@ _REASONING_WORDS = re.compile(
 )
 
 
-# --- Prompt family classifier -------------------------------------------
-# Rule-based, content-only. Ported from an offline study that measured 95.4%
-# main-type accuracy against hand-checked labels; the patterns are kept
-# verbatim so the measured accuracy still applies.
+# --- 프롬프트 유형 분류기 -------------------------------------------------
+# 규칙 기반, 프롬프트 내용만 사용. 수작업 검수 라벨 대비 main_type 정확도
+# 95.4%를 측정한 오프라인 연구에서 이식했으며, 측정치가 그대로 유효하도록
+# 패턴을 한 글자도 바꾸지 않고 유지한다.
 
 CODE_TRACE = "code-trace"
 KOREAN_READING = "korean-reading"
@@ -99,7 +99,7 @@ _ATTR_ADJ = (
     r"furry|young)"
 )
 
-# Position-tracking questions that close a long synthetic passage.
+# 길게 합성된 지문 끝에 붙는 위치 추적형 질문 패턴 (babilong 계열).
 _BABILONG_QUESTION = re.compile(
     r"Is \w+ in the \w+\?|Where is (?:the )?\w+\?|What is \w+ carrying\?|"
     r"How many objects is \w+ carrying\?|"
@@ -113,8 +113,8 @@ _LOGIC_PUZZLE_BODY = re.compile(
     rf"\b(?:is|are) (?:not )?{_ATTR_ADJ}\b|\b{_REL_VERBS}\b"
 )
 
-# Anchored alternatives below rely on ^ and $ meaning start/end of the whole
-# prompt, so this pattern must stay non-MULTILINE.
+# 아래 대안들의 ^와 $ 앵커는 프롬프트 전체의 시작/끝을 뜻하는 것에 의존하므로,
+# 이 패턴은 반드시 non-MULTILINE으로 유지해야 한다.
 _SYMBOLIC_MATH_MARKERS = re.compile(
     r"\*\*|\bwrt\b|\bSimplify\b|^Calculate\b|^Round\b|^Sort\b|\bin base\b|"
     r"derivative|^Which is|^Let [a-z]\(|^Solve\b|\bprob of\b|"
@@ -134,10 +134,9 @@ _SYMBOLIC_MATH_MARKERS = re.compile(
     r"^\S+ divided by \S+$"
 )
 
-# Competition-math (AIME) markers. The base rules above route every known
-# competition item to WORD_PROBLEM, so this only refines that one family.
-# Measured on the training split: 24/24 detected, 0 false positives among the
-# 271 non-competition word problems.
+# 경시 수학(AIME) 판별 마커. 위 기본 규칙만으로는 경시 문항이 전부
+# WORD_PROBLEM으로 흘러가므로, 이 패턴은 그 한 유형만 세분한다.
+# train split 실측: 24/24 검출, 비경시 문장제 271건 중 오탐 0건.
 _COMPETITION_MARKERS = re.compile(
     r"\\[a-zA-Z]{2,}"
     r"|(?:^|(?<=[.$] ))Find (?:the|all|a |an )"
@@ -174,7 +173,7 @@ def classify_main_type(text: str) -> str:
 
 @dataclass(frozen=True)
 class PromptFeatures:
-    """Small set of directly computed, content-only features."""
+    """프롬프트 내용에서 직접 계산한 소규모 특징 집합."""
 
     character_count: int
     message_count: int
@@ -190,7 +189,7 @@ class PromptFeatures:
 
 
 def episode_text(episode: Episode) -> str:
-    """Return only the prompt or message content available at routing time."""
+    """라우팅 시점에 주어지는 prompt 또는 messages의 content만 반환한다."""
 
     if episode.prompt is not None:
         return episode.prompt
@@ -199,7 +198,7 @@ def episode_text(episode: Episode) -> str:
 
 
 def extract_features(episode: Episode) -> PromptFeatures:
-    """Compute simple features without reading an ID, position, or metadata."""
+    """ID, 순서, 메타데이터를 읽지 않고 단순 특징을 계산한다."""
 
     text = episode_text(episode)
     characters = len(text)
@@ -223,7 +222,7 @@ def extract_features(episode: Episode) -> PromptFeatures:
 
 
 def complexity_score(features: PromptFeatures) -> int:
-    """Return a deliberately coarse score used only by the reference baseline."""
+    """공식 참조 baseline만 쓰는, 의도적으로 거친 복잡도 점수."""
 
     score = 0
     if features.character_count >= 500:
@@ -250,56 +249,51 @@ def complexity_score(features: PromptFeatures) -> int:
 _THINK_MODEL = "axk1-think"
 
 
-# --- Batch budget planner ------------------------------------------------
-# A per-family table cannot spend a tier's budget well: a family is either
-# wholly upgraded or wholly left alone, so premium stops at 66% of its cap
-# with nothing left it can afford whole. Splitting each family into three
-# length bands gives 24 groups, small enough to fill the budget much closer.
+# --- 배치 예산 플래너 -----------------------------------------------------
+# 유형 단위 고정 표로는 등급 예산을 제대로 쓸 수 없다: 유형은 통째로 승격되거나
+# 통째로 남기 때문에, premium은 통째로 살 수 있는 것이 바닥나 한도의 66%에서
+# 멈춘다. 각 유형을 길이 3구간으로 쪼개면 24개 그룹이 되어, 예산을 훨씬 촘촘히
+# 채울 수 있다.
 #
-# Costs are estimated, never measured: the official evaluation gives the
-# router prompts only. Each group carries a light-cost weight and a cost
-# multiplier per model, both measured on the public training split. The
-# multipliers cannot come from the token rates the way the reference
-# feature-budget baseline derives them -- that yields 6.565x for the think
-# model where the observed ratio is 23x, because the think model emits far
-# more output tokens than the rates alone suggest.
+# 비용은 실측이 아니라 추정이다: 공식 평가에서 라우터에게 주어지는 것은
+# 프롬프트뿐이다. 각 그룹은 light 비용 가중치와 모델별 비용 배수를 갖고,
+# 둘 다 공개 train split에서 측정했다. 배수를 참조 feature-budget baseline처럼
+# 토큰 단가에서 유도하면 안 된다 -- 그 방식은 think 모델을 6.565배로 보지만
+# 실측 배수는 23배다. think 모델이 단가만으로 짐작되는 것보다 훨씬 많은
+# 출력 토큰을 내기 때문이다.
 #
-# All arithmetic below is integer. Floats would be a portability hazard: a
-# last-bit difference could flip one accept/skip decision and change the
-# submission.
-_WEIGHT_SCALE = routing_tables.WEIGHT_SCALE  # light credits per item, scaled
-_MULT_SCALE = routing_tables.MULT_SCALE  # cost relative to the light model
+# 아래 연산은 전부 정수다. 부동소수점은 이식성 위험이 있다: 최하위 비트 하나의
+# 차이가 승격/보류 판정 하나를 뒤집어 제출 결과를 바꿀 수 있다.
+_WEIGHT_SCALE = routing_tables.WEIGHT_SCALE  # 문항당 light 비용 (스케일 적용)
+_MULT_SCALE = routing_tables.MULT_SCALE  # light 모델 대비 비용 배수 스케일
 _LENGTH_BOUNDS = routing_tables.LENGTH_BOUNDS
 _GROUP_WEIGHT = routing_tables.GROUP_WEIGHT
 _GROUP_COST_MULTIPLIER = routing_tables.GROUP_COST_MULTIPLIER
 _UPGRADE_ORDER = routing_tables.UPGRADE_ORDER
 
-# Fraction of each tier's budget the plan aims to reach. The gap to 100% is
-# the margin for cost drift between the training split and the evaluation
-# set, which is real: the same choices cost 1.213x the all-light baseline on
-# train and 1.318x on dev. Balanced gets the widest margin because it is the
-# tier whose estimate drifts most; premium stops well below its target
-# anyway, having run out of upgrades it can afford.
+# 계획이 도달하려는 등급별 목표 예산 사용률. 100%와의 간격은 train split과
+# 평가셋 사이 비용 드리프트에 대비한 마진이며, 이 드리프트는 실재한다: 같은
+# 선택이 all-light 대비 train에서 1.213배, dev에서 1.318배가 들었다.
+# balanced는 추정이 가장 크게 흔들리는 등급이라 마진을 가장 넓게 잡았고,
+# premium은 어차피 통째로 살 수 있는 승격이 바닥나 목표보다 한참 아래서 멈춘다.
 _TIER_TARGET_USAGE = {
     "fast": Decimal("0.85"),
     "balanced": Decimal("0.80"),
     "premium": Decimal("0.85"),
 }
 
-# No tier buys the think model. Its cost cannot be estimated from a group
-# summary: output length is heavy-tailed, with a median of 1,571 tokens and a
-# maximum of 130,504 -- a single such prompt costs 3.4 credits, a fifth of the
-# premium budget for the public dev split. Even inside the one family that
-# looked stable, commonsense multiple choice, the longest think answer runs 17
-# times its own 75th percentile.
+# 어떤 등급도 think 모델을 사지 않는다. think 비용은 그룹 요약으로 추정할 수
+# 없다: 출력 길이가 heavy-tail이라 중위수 1,571토큰에 최댓값 130,504토큰이고,
+# 그런 문항 하나가 3.4 credits -- 공개 dev split premium 예산의 1/5이다.
+# 가장 안정적으로 보이던 상식 객관식 유형 안에서도 최장 think 답변은 자기
+# 유형 75분위수의 17배에 달한다.
 #
-# Restricting think to that family and pricing it at the 75th percentile still
-# failed: across sixteen held-out halves of the training split, balanced
-# reached 99% of budget against an estimate of 84%. Raising the percentile did
-# not help, because it changed which groups were picked and overran further.
-# Since exceeding a budget scores the whole tier zero, and the think upgrades
-# on offer were worth about 0.002 of final score, the trade is not worth
-# taking.
+# think를 그 유형에만 한정하고 75분위수로 가격을 매겨도 실패했다: train split
+# 16개 반분할 홀드아웃에서 balanced가 추정 84% 대비 실제 예산의 99%까지
+# 도달했다. 분위수를 올려도 나아지지 않았다 -- 선택되는 그룹이 바뀌며 더
+# 초과했다. 예산 초과는 등급 전체가 0점이 되는데, 걸려 있는 think 승격의
+# 가치는 최종 점수 약 0.002뿐이라 수지가 맞지 않는다.
+#
 # 이 상수는 기준선 라우터(router-run) 전용이며 제출 경로가 아니다. 이 라우터는
 # 그룹 단위 전부-아니면-전무 승격이라 think 비용을 감당할 입자도가 없어 전
 # 등급에서 제외한다. 제출 경로의 정책은 our_router._TIER_ALLOWED_MODELS다.
@@ -307,7 +301,7 @@ _TIER_ALLOWS_THINK = {"fast": False, "balanced": False, "premium": False}
 
 
 def group_key(features: PromptFeatures) -> Optional[Tuple[str, int]]:
-    """Return the (family, length band) group, or None if unrecognised."""
+    """(유형, 길이 구간) 그룹 키를 반환하고, 미지 유형이면 None."""
 
     bounds = _LENGTH_BOUNDS.get(features.main_type)
     if bounds is None:
@@ -323,11 +317,11 @@ def plan_models(
     policy: RoutingPolicy,
     tier: str,
 ) -> List[str]:
-    """Pick a model per prompt, spending the tier budget across the batch.
+    """배치 전체에 등급 예산을 배분하며 문항마다 모델 하나를 고른다.
 
-    Groups are upgraded whole or not at all, in a fixed order, so the result
-    depends on how many prompts fall in each group and never on the order
-    they arrive in or the ids they carry.
+    그룹은 고정된 순서로 통째로 승격되거나 통째로 남는다. 따라서 결과는 각
+    그룹에 몇 문항이 속하는지에만 의존하며, 문항의 도착 순서나 ID에는 절대
+    의존하지 않는다.
     """
 
     if tier not in TIERS:
@@ -349,9 +343,9 @@ def plan_models(
     )
     allows_think = _TIER_ALLOWS_THINK[tier]
 
-    # Each entry names the model a group must already hold, so a group that
-    # skipped one step cannot jump to the next: cost is always charged from
-    # the model actually in place.
+    # 각 항목은 그 그룹이 현재 갖고 있어야 할 모델을 명시한다. 한 단계를
+    # 건너뛴 그룹은 다음 단계로 점프할 수 없다: 비용은 항상 실제로 배정돼
+    # 있는 모델 기준으로 계산된다.
     for key, previous, model_id in _UPGRADE_ORDER:
         if key not in counts or chosen[key] != previous:
             continue
@@ -375,7 +369,7 @@ def make_submission(
     *,
     strategy: str = "prompt-heuristic",
 ) -> Submission:
-    """Create one complete v1 submission for a single tier."""
+    """단일 등급에 대한 완전한 v1 제출 하나를 생성한다."""
 
     if inputs.schema_version != policy.schema_version:
         raise ProtocolError("입력과 정책의 schema_version이 일치하지 않습니다.")
@@ -403,12 +397,12 @@ def make_submission(
         tier=tier,
         decisions=tuple(decisions),
     )
-    # Keep the generator and the public v1 parser on the same strict path.
+    # 생성기와 공개 v1 파서가 같은 엄격한 검증 경로를 지나게 한다.
     return parse_submission(submission_to_dict(submission))
 
 
 def write_submission_atomic(path: Path, submission: Submission) -> None:
-    """Write one result without leaving a valid-looking partial JSON file."""
+    """유효해 보이는 불완전 JSON 파일을 남기지 않도록 원자적으로 기록한다."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")

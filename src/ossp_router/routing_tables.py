@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright 2026 To the Infinity and 비용
 # SPDX-License-Identifier: Apache-2.0
 
-"""Routing tables generated from the public training split.
+"""공개 train split에서 생성된 라우팅 테이블 (단위: WEIGHT_SCALE/MULT_SCALE 참조).
 
-DO NOT EDIT BY HAND. Regenerate with:
+손으로 수정하지 말 것. 재생성 명령:
     PYTHONPATH=src python3 notes/analysis/design_groups.py --emit
 """
 

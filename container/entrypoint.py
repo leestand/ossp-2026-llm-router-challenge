@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Modified 2026 by To the Infinity and 비용
 
-"""Container entry point for one-tier prompt routing."""
+"""단일 등급 프롬프트 라우팅용 컨테이너 진입점."""
 
 from __future__ import annotations
 
