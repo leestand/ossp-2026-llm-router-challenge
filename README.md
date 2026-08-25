@@ -256,8 +256,24 @@ URL`로 공개 저장소를 제출합니다. 마감 전에는 결과보고서를
 ### 재현
 
 ```console
-PYTHONPATH=src python3 -m ossp_router.our_router \
-  --input data/dev/inputs-base.json --tier fast --output build/dev-fast.json
+# 세 등급 제출 파일 생성 (재배포 가능한 inputs-base 868문항 기준)
+for tier in fast balanced premium; do
+  PYTHONPATH=src python3 -m ossp_router.our_router \
+    --input data/dev/inputs-base.json --tier "$tier" \
+    --output "build/dev-submission/$tier.json"
+done
+```
+
+채점까지 확인하려면 공개 outcomes(880문항)와 문항 단위로 일치하는 입력이
+필요하므로, 위의 materialization을 마친 뒤 같은 생성 명령을
+`data/materialized/dev/inputs.json` 입력으로 실행하고 다음으로 채점합니다.
+
+```console
+PYTHONPATH=src python3 -m ossp_router.cli self-check \
+  --input data/materialized/dev/inputs.json \
+  --outcomes data/dev/outcomes.json \
+  --submissions build/dev-submission \
+  --report build/dev-report.json
 ```
 
 `--artifact`를 생략하면 내장 아티팩트를 사용하며, 컨테이너 진입점도 같은
