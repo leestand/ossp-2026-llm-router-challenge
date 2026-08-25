@@ -130,7 +130,9 @@ class PlannerParityTest(unittest.TestCase):
 
     def test_tables_were_generated_from_the_committed_training_data(self) -> None:
         # A stale table would describe groups the current data no longer has.
-        digest = __import__("hashlib").sha256(TRAIN_INPUTS.read_bytes()).hexdigest()
+        import hashlib
+
+        digest = hashlib.sha256(TRAIN_INPUTS.read_bytes()).hexdigest()
         self.assertEqual(routing_tables.SOURCE_INPUTS_SHA256, digest)
 
     def test_tables_match_the_current_classifier(self) -> None:

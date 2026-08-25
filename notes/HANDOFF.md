@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # OSSP 2026 SKT — Efficient LLM Routing Challenge 인수인계
 
-> 이 문서는 Cowork 세션에서 진행한 데이터 분석 결과를 Claude Code로 이어받기 위한 컨텍스트입니다.
+> 이 문서는 데이터 분석 결과와 설계 근거를 이어받기 위한 인수인계 컨텍스트입니다.
 > 다음 작업: **train 기준 라우팅 정책 설계 → dev로 일반화 검증**
 
 ---

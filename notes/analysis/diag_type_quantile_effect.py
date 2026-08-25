@@ -7,9 +7,8 @@
 
    재학습은 하지 않는다 -- 이미 학습된 build/our-router/artifact.json을
    그대로 사용해서 예측하고, stress39_our_router_check.py의 B5 로직
-   (worst_ratio = 전역 max)을 유형별 max로 나눠서 재계산만 한다.
-   기존 our_router.py / train_our_router.py / stress39_our_router_check.py는
-   전혀 수정하지 않는다.
+   (worst_ratio = 전역 max)을 유형별 max로 나눠서 재계산만 하는
+   읽기 전용 진단이다.
 
 실행 (저장소 루트에서):
   PYTHONPATH=src python3 notes/analysis/diag_type_quantile_effect.py

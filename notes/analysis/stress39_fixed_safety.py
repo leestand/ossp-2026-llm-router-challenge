@@ -10,7 +10,7 @@
    구했다(fit_and_calibrate/find_safety_ratio). 이 변형본은 **채택된 아티팩트를
    그대로 쓰고**, 안전계수는 아티팩트 값 또는 --fast/--balanced/--premium
    인자로 주입한다. 따라서 --n-bootstrap/--grid-size/--folds는 없다.
-   아티팩트 파일은 절대 수정하지 않는다 (메모리 상 dataclasses.replace만).
+   아티팩트는 메모리 상 dataclasses.replace로만 변형한다 (원본 파일 불변).
 
 2. 순위학습(rank_heads)을 반드시 반영한다.
    원본의 evaluate_scenario는 select_models에 predicted_rank_scores를 넘기지

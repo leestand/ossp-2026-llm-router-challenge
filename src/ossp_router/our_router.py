@@ -73,6 +73,11 @@ SYMBOLIC_THINK_SUBBUDGET_SHRINK = 0.5
 # 조합 내부에 별도의 작은 예산 상한을 두고 가성비 순으로 재선별한다.
 # make_submission의 symbolic_think_shrink_factor 인자로 조정할 수 있다.
 
+# log-cost 선형식의 수치 안전장치: exp() 전에 로그값을 [-50, 50]으로 클램프해
+# 오버플로를 막고, light <= ax31 <= think 비용 단조성을 최소 간격으로 강제한다.
+_EXP_CLAMP = 50.0
+_MONOTONE_EPSILON = 1e-12
+
 _FNV_OFFSET = 14_695_981_039_346_656_037
 _FNV_PRIME = 1_099_511_628_211
 _UINT64_MASK = (1 << 64) - 1
@@ -391,10 +396,10 @@ BUNDLED_ARTIFACT_RESOURCE = "our-router-artifact.v1.json"
 
 def load_bundled_artifact() -> OurArtifact:
     try:
-        text = resources.read_text(
-            "ossp_router.resources",
-            BUNDLED_ARTIFACT_RESOURCE,
-            encoding="utf-8",
+        text = (
+            resources.files("ossp_router.resources")
+            .joinpath(BUNDLED_ARTIFACT_RESOURCE)
+            .read_text(encoding="utf-8")
         )
     except (OSError, UnicodeError) as exc:
         raise ProtocolError(f"내장 artifact 파일을 읽을 수 없습니다: {exc}") from exc
@@ -407,15 +412,19 @@ def _linear(head: LinearHead, values: Sequence[float]) -> float:
     )
 
 
+def _standardized_features(episode: Episode, artifact: OurArtifact) -> Tuple[float, ...]:
+    raw = raw_feature_vector(episode, artifact.hash_bins)
+    return tuple(
+        (value - mean) / scale
+        for value, mean, scale in zip(raw, artifact.feature_mean, artifact.feature_scale)
+    )
+
+
 def predict_episode(
     episode: Episode,
     artifact: OurArtifact,
 ) -> Tuple[Mapping[str, float], Mapping[str, float]]:
-    raw = raw_feature_vector(episode, artifact.hash_bins)
-    standardized = tuple(
-        (value - mean) / scale
-        for value, mean, scale in zip(raw, artifact.feature_mean, artifact.feature_scale)
-    )
+    standardized = _standardized_features(episode, artifact)
     scores = {
         model_id: min(1.0, max(0.0, _linear(artifact.score_heads[model_id], standardized)))
         for model_id in MODEL_IDS
@@ -424,13 +433,13 @@ def predict_episode(
     # 있으므로 런타임은 exp()만 적용한다.
     costs = {
         model_id: math.exp(
-            min(50.0, max(-50.0, _linear(artifact.log_cost_heads[model_id], standardized)))
+            min(_EXP_CLAMP, max(-_EXP_CLAMP, _linear(artifact.log_cost_heads[model_id], standardized)))
         )
         for model_id in MODEL_IDS
     }
     light = costs[MODEL_IDS[0]]
-    costs[MODEL_IDS[1]] = max(costs[MODEL_IDS[1]], light * (1.0 + 1e-12))
-    costs[MODEL_IDS[2]] = max(costs[MODEL_IDS[2]], costs[MODEL_IDS[1]] * (1.0 + 1e-12))
+    costs[MODEL_IDS[1]] = max(costs[MODEL_IDS[1]], light * (1.0 + _MONOTONE_EPSILON))
+    costs[MODEL_IDS[2]] = max(costs[MODEL_IDS[2]], costs[MODEL_IDS[1]] * (1.0 + _MONOTONE_EPSILON))
     return scores, costs
 
 
@@ -442,14 +451,10 @@ def predict_rank_scores(episode: Episode, artifact: OurArtifact) -> Mapping[str,
     순서는 그대로 보존된다."""
     if not artifact.rank_heads:
         raise ProtocolError("artifact에 순위학습 head가 없어 predict_rank_scores를 쓸 수 없습니다.")
-    raw = raw_feature_vector(episode, artifact.hash_bins)
-    standardized = tuple(
-        (value - mean) / scale
-        for value, mean, scale in zip(raw, artifact.feature_mean, artifact.feature_scale)
-    )
+    standardized = _standardized_features(episode, artifact)
     return {
         model_id: math.exp(
-            min(50.0, max(-50.0, _linear(artifact.rank_heads[model_id], standardized)))
+            min(_EXP_CLAMP, max(-_EXP_CLAMP, _linear(artifact.rank_heads[model_id], standardized)))
         )
         for model_id in MODEL_IDS
     }
@@ -604,7 +609,7 @@ def _shrink_symbolic_think_subset(
     if not subset_indices:
         return tuple(result)
 
-    ax31_id, think_id = "ax31", "axk1-think"
+    ax31_id, think_id = MODEL_IDS[1], MODEL_IDS[2]
     current_total = math.fsum(predicted_costs[i][think_id] for i in subset_indices)
     cap = current_total * shrink_factor
 
@@ -680,7 +685,7 @@ def make_submission(
         subset_indices = [
             index
             for index, (episode, model_id) in enumerate(zip(inputs.episodes, selected))
-            if model_id == "axk1-think" and extract_features(episode).main_type == "symbolic-math"
+            if model_id == MODEL_IDS[2] and extract_features(episode).main_type == "symbolic-math"
         ]
         selected = _shrink_symbolic_think_subset(
             selected, scores, costs, subset_indices,
