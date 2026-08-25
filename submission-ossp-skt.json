@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "challenge_id": "ossp-2026-llm-router-challenge",
+  "repository_url": "https://github.com/leestand/ossp-2026-llm-router-challenge",
+  "commit_sha": "eb8265fcafdd57160649e0fd85d8fe184bb4d26a",
+  "image_digest": "ghcr.io/leestand/ossp-2026-llm-router-challenge@sha256:8b21a4d0709afa9d151229e05ac09fa1073dd18b6d302ff7874e1221ca4fcf47",
+  "primary_license": "Apache-2.0"
+}
